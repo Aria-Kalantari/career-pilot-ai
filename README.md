@@ -1,0 +1,186 @@
+# Fall Internship Finder
+
+## Purpose
+
+Fall Internship Finder is a Python-based job-finding system for Fall 2026 / September-December internships and co-ops. The long-term goal is to discover relevant roles, store them locally, avoid duplicates, classify eligibility, and eventually support ranking and application-prep workflows.
+
+Phase 1 currently supports local Handshake CSV ingestion only. It reads CSV files that you manually export or save, stores jobs in SQLite, deduplicates them, classifies eligibility, and exports local review files.
+
+## Current Phase 1 Features
+
+- SQLite database
+- SQLAlchemy ORM
+- Raw job storage
+- URL canonicalization
+- Deduplication by canonical URL and company/title/location hash
+- Eligibility filtering
+- Handshake CSV ingestion from manually exported CSVs
+- CSV export
+- Markdown top-jobs export
+- pytest test suite
+
+## Safety Boundaries
+
+- Does not auto-apply to jobs.
+- Does not log into LinkedIn.
+- Does not scrape Handshake.
+- Does not bypass SSO, CAPTCHA, login walls, or anti-bot protections.
+- Does not fabricate qualifications, work authorization, or application details.
+- Phase 1 only reads user-provided CSV files.
+
+## Project Structure
+
+```text
+fall-internship-finder/
+  data/
+    handshake_exports/
+  examples/
+  outputs/
+    latest/
+  jobfinder/
+    collectors/
+    exporters/
+  tests/
+```
+
+Generated files such as local databases, virtual environments, pytest caches, and export outputs are intentionally ignored by Git.
+
+## Setup on Windows PowerShell
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+```
+
+If PowerShell blocks activation for this terminal session, run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+## Initialize Database
+
+```powershell
+python -m jobfinder db init
+```
+
+This creates:
+
+```text
+data/jobs.db
+```
+
+`data/jobs.db` is ignored by Git because it is local runtime data.
+
+## Handshake CSV Workflow
+
+1. Log into Handshake manually in your browser.
+2. Search, filter, save, or favorite jobs manually.
+3. Export or copy the visible jobs into a CSV file.
+4. Save the CSV into:
+
+```text
+data/handshake_exports/
+```
+
+5. Run:
+
+```powershell
+python -m jobfinder collect handshake-csv
+```
+
+You can also ingest from another folder:
+
+```powershell
+python -m jobfinder collect handshake-csv --directory path\to\csvs
+```
+
+## Export Results
+
+```powershell
+python -m jobfinder export csv
+python -m jobfinder export top-jobs
+```
+
+Outputs:
+
+```text
+outputs/latest/jobs.csv
+outputs/latest/top_jobs.md
+```
+
+## Run Tests
+
+```powershell
+python -m pytest
+```
+
+Windows temp/cache fallback:
+
+```powershell
+New-Item -ItemType Directory -Force .tmp | Out-Null
+$env:TMP = "$PWD\.tmp"
+$env:TEMP = "$PWD\.tmp"
+python -m pytest --basetemp=".tmp/pytest" -o cache_dir=".tmp/pytest-cache"
+```
+
+## Local Smoke Test
+
+```powershell
+# 1. Initialize DB
+python -m jobfinder db init
+
+# 2. Copy the sample data into the ingestion folder
+Copy-Item examples\handshake_saved_jobs_sample.csv data\handshake_exports\
+
+# 3. Run the collector
+python -m jobfinder collect handshake-csv
+
+# 4. Export the results
+python -m jobfinder export csv
+python -m jobfinder export top-jobs
+
+# 5. Run the test suite
+New-Item -ItemType Directory -Force .tmp | Out-Null
+$env:TMP = "$PWD\.tmp"
+$env:TEMP = "$PWD\.tmp"
+python -m pytest --basetemp=".tmp/pytest" -o cache_dir=".tmp/pytest-cache"
+```
+
+This should produce non-empty exports because the sample CSV is copied into the ingestion folder before collection.
+
+## Recreating Local Database During Phase 1
+
+Phase 1 may still change the database schema. During local development, you can recreate the database:
+
+```powershell
+Remove-Item data/jobs.db -ErrorAction SilentlyContinue
+python -m jobfinder db init
+```
+
+Do not do this after real production data matters unless you have a backup or exported copy.
+
+## Git Hygiene
+
+Do not commit:
+
+- `.venv/`
+- `data/jobs.db`
+- `.tmp/`
+- `.pytest_cache/`
+- `outputs/latest/*.csv`
+- `outputs/latest/*.md`
+- `.env`
+
+Sample files in `examples/` are meant to be committed.
+
+## Roadmap
+
+1. Phase 1: local CSV ingestion/export
+2. Phase 2: SerpAPI public search collectors
+3. Phase 3: OpenAI ranking with structured JSON
+4. Phase 4: LaTeX cover letters
+5. Phase 5: Google Sheets/n8n automation
