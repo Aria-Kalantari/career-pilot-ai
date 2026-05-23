@@ -5,12 +5,15 @@ from pathlib import Path
 import typer
 
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR, get_session, init_database
+from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
+from jobfinder.exporters.markdown_exporter import DEFAULT_MARKDOWN_STATUSES
 from jobfinder.pipeline import collect_handshake_csv_to_db
 
 
 app = typer.Typer(help="Fall Internship Finder command line interface.")
 db_app = typer.Typer(help="Database commands.")
 collect_app = typer.Typer(help="Collection commands.")
+export_app = typer.Typer(help="Export commands.")
 
 
 @db_app.command("init")
@@ -52,6 +55,71 @@ def collect_handshake_csv(
 
 
 app.add_typer(collect_app, name="collect")
+
+
+@export_app.command("csv")
+def export_csv(
+    output: Path = typer.Option(
+        Path("outputs/latest/jobs.csv"),
+        "--output",
+        "-o",
+        help="CSV output path.",
+    ),
+    only_new: bool = typer.Option(
+        False,
+        "--only-new/--all",
+        help="Export only jobs with status 'new'.",
+    ),
+    eligible_only: bool = typer.Option(
+        False,
+        "--eligible-only",
+        help="Export only eligible and maybe jobs.",
+    ),
+) -> None:
+    """Export jobs from SQLite to CSV."""
+    init_database()
+    eligibility_statuses = DEFAULT_MARKDOWN_STATUSES if eligible_only else None
+    with get_session() as session:
+        count = export_jobs_to_csv(
+            session=session,
+            output_path=output,
+            only_new=only_new,
+            eligibility_statuses=eligibility_statuses,
+        )
+
+    typer.echo(f"Exported {count} jobs to {output}")
+
+
+@export_app.command("top-jobs")
+def export_top_jobs(
+    output: Path = typer.Option(
+        Path("outputs/latest/top_jobs.md"),
+        "--output",
+        "-o",
+        help="Markdown output path.",
+    ),
+    limit: int = typer.Option(25, "--limit", "-n", help="Maximum jobs to include."),
+    eligible_only: bool = typer.Option(
+        False,
+        "--eligible-only",
+        help="Export only eligible and maybe jobs.",
+    ),
+) -> None:
+    """Export a Markdown summary of top local jobs."""
+    init_database()
+    eligibility_statuses = DEFAULT_MARKDOWN_STATUSES if eligible_only else None
+    with get_session() as session:
+        count = export_top_jobs_markdown(
+            session=session,
+            output_path=output,
+            limit=limit,
+            eligibility_statuses=eligibility_statuses,
+        )
+
+    typer.echo(f"Exported {count} top jobs to {output}")
+
+
+app.add_typer(export_app, name="export")
 
 
 def main() -> None:
