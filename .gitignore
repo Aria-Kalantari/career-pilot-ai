@@ -1,15 +1,34 @@
-# Environments
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
 venv/
 env/
-__pycache__/
-*.pyc
 
-# Database
-data/*.db
-data/*.sqlite
+# Packaging
+build/
+dist/
+*.egg-info/
 
-# Environment variables
+# Local environment
 .env
+.env.*
+!.env.example
 
-# OS files
-.DS_Store
+# Local runtime data
+data/*
+!data/.gitkeep
+!data/handshake_exports/
+data/handshake_exports/*
+!data/handshake_exports/.gitkeep
+
+outputs/*
+!outputs/.gitkeep
