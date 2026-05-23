@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
+from jobfinder.filtering import EligibilityResult
 from jobfinder.models import JobNormalized
 
 
@@ -126,7 +127,18 @@ class Job(Base):
     work_authorization_reason: Mapped[str | None] = mapped_column(Text)
     availability_match: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     availability_reason: Mapped[str | None] = mapped_column(Text)
-    citizenship_clearance_warning: Mapped[str | None] = mapped_column(Text)
+    citizenship_clearance_warning: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    citizenship_clearance_reason: Mapped[str | None] = mapped_column(Text)
+    low_quality_warning: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    low_quality_reason: Mapped[str | None] = mapped_column(Text)
 
     base_fit_score: Mapped[float | None] = mapped_column(Float)
     fit_score: Mapped[float | None] = mapped_column(Float)
@@ -297,6 +309,34 @@ def insert_job_if_new(job: JobNormalized, session: Session) -> tuple[int, bool]:
     _upsert_job_source(new_job.id, job, session, now)
     session.flush()
     return new_job.id, True
+
+
+def update_job_eligibility(
+    job_id: int,
+    result: EligibilityResult,
+    session: Session,
+) -> None:
+    job = session.get(Job, job_id)
+    if job is None:
+        raise ValueError(f"Job not found: {job_id}")
+
+    updates = {
+        "eligibility_status": result.eligibility_status,
+        "eligibility_reason": result.eligibility_reason,
+        "degree_filter_status": result.degree_filter_status,
+        "degree_filter_reason": result.degree_filter_reason,
+        "citizenship_clearance_warning": int(result.citizenship_clearance_warning),
+        "citizenship_clearance_reason": result.citizenship_clearance_reason,
+        "low_quality_warning": int(result.low_quality_warning),
+        "low_quality_reason": result.low_quality_reason,
+        "updated_at": _utc_now(),
+    }
+
+    for field_name, value in updates.items():
+        if hasattr(Job, field_name):
+            setattr(job, field_name, value)
+
+    session.flush()
 
 
 def _upsert_job_source(
