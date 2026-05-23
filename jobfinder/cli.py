@@ -10,6 +10,7 @@ from jobfinder.config import load_sources_config
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR, get_session, init_database
 from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
 from jobfinder.exporters.markdown_exporter import DEFAULT_MARKDOWN_STATUSES
+from jobfinder.orchestrator import run_profile_collection
 from jobfinder.pipeline import (
     collect_handshake_csv_to_db,
     collect_serpapi_google_jobs_to_db,
@@ -23,6 +24,7 @@ db_app = typer.Typer(help="Database commands.")
 collect_app = typer.Typer(help="Collection commands.")
 export_app = typer.Typer(help="Export commands.")
 profiles_app = typer.Typer(help="Profile commands.")
+run_app = typer.Typer(help="Daily-style orchestration commands.")
 
 
 @db_app.command("init")
@@ -226,6 +228,71 @@ def list_profiles() -> None:
 app.add_typer(profiles_app, name="profiles")
 
 
+@run_app.command("daily")
+def run_daily(
+    profile: list[str] | None = typer.Option(
+        None,
+        "--profile",
+        help="Run with one profile ID. May be supplied multiple times.",
+    ),
+    all_profiles: bool = typer.Option(
+        False,
+        "--all-profiles",
+        help="Run once for every valid profile folder.",
+    ),
+    include_handshake: bool = typer.Option(
+        False,
+        "--include-handshake/--no-handshake",
+        help="Include manually exported Handshake CSV ingestion.",
+    ),
+    include_serpapi_google_jobs: bool = typer.Option(
+        True,
+        "--serpapi-google-jobs/--no-serpapi-google-jobs",
+        help="Include SerpAPI Google Jobs collection.",
+    ),
+    include_serpapi_linkedin_public: bool = typer.Option(
+        True,
+        "--serpapi-linkedin-public/--no-serpapi-linkedin-public",
+        help="Include SerpAPI public LinkedIn URL discovery.",
+    ),
+    export_csv_enabled: bool = typer.Option(
+        True,
+        "--export-csv/--no-export-csv",
+        help="Write CSV output files.",
+    ),
+    export_top_jobs_enabled: bool = typer.Option(
+        True,
+        "--export-top-jobs/--no-export-top-jobs",
+        help="Write Markdown top-jobs output files.",
+    ),
+) -> None:
+    """Collect, dedupe, filter, and export local daily-style outputs."""
+    if profile and all_profiles:
+        raise typer.BadParameter("Use either --profile or --all-profiles, not both.")
+
+    serpapi_enabled = include_serpapi_google_jobs or include_serpapi_linkedin_public
+    api_key = _load_serpapi_api_key() if serpapi_enabled else None
+
+    init_database()
+    with get_session() as session:
+        summary = run_profile_collection(
+            session=session,
+            api_key=api_key,
+            profiles=profile,
+            all_profiles=all_profiles,
+            include_handshake=include_handshake,
+            include_serpapi_google_jobs=include_serpapi_google_jobs,
+            include_serpapi_linkedin_public=include_serpapi_linkedin_public,
+            export_csv=export_csv_enabled,
+            export_top_jobs=export_top_jobs_enabled,
+        )
+
+    _print_run_summary(summary)
+
+
+app.add_typer(run_app, name="run")
+
+
 def main() -> None:
     app()
 
@@ -264,6 +331,33 @@ def _print_profile_collection_summaries(title: str, summaries: dict[str, dict]) 
         typer.echo("")
         typer.echo(f"Profile: {profile_id}")
         _print_summary_counts(summary)
+
+
+def _print_run_summary(summary: dict) -> None:
+    totals = summary["totals"]
+    profiles_run = summary.get("profiles_run") or []
+    collectors_run = summary.get("collectors_run") or []
+    outputs = summary.get("outputs") or {}
+
+    typer.echo("Daily-style run complete.")
+    typer.echo(f"Run date: {summary['run_date']}")
+    typer.echo(f"Profiles: {', '.join(profiles_run) if profiles_run else 'global'}")
+    typer.echo(f"Collectors: {', '.join(collectors_run) if collectors_run else 'none'}")
+    typer.echo(f"Raw jobs found: {totals['total_raw_found']}")
+    typer.echo(f"Raw jobs inserted: {totals['total_raw_inserted']}")
+    typer.echo(f"Normalized: {totals['total_normalized']}")
+    typer.echo(f"New jobs inserted: {totals['total_new_inserted']}")
+    typer.echo(f"Duplicates ignored: {totals['total_duplicates']}")
+    typer.echo(f"Eligible: {totals['total_eligible']}")
+    typer.echo(f"Maybe: {totals['total_maybe']}")
+    typer.echo(f"Skipped: {totals['total_skipped']}")
+    typer.echo(f"Errors: {totals['total_errors']}")
+    typer.echo("Outputs:")
+    if "latest_jobs_csv_rows" in outputs:
+        typer.echo(f"- Jobs CSV: {outputs.get('latest_jobs_csv')}")
+    if "latest_top_jobs_md_rows" in outputs:
+        typer.echo(f"- Top jobs Markdown: {outputs.get('latest_top_jobs_md')}")
+    typer.echo(f"- Run summary JSON: {outputs.get('latest_run_summary_json')}")
 
 
 def _profile_ids_for_collection(profile: str | None, all_profiles: bool) -> list[str] | None:

@@ -82,19 +82,25 @@ Recommended sequence:
 
 ```text
 Phase 1:
-Manual URLs + Handshake CSV + SerpAPI + SQLite + deduplication + filtering + CSV export
+Local CSV ingestion/export + SQLite + deduplication + filtering
 
-Phase 2:
-OpenAI ranking with structured JSON + ranking cache
+Phase 2A:
+SerpAPI public search collectors
+
+Phase 2B:
+Multi-profile search infrastructure
+
+Phase 2C:
+Daily-style orchestration command
 
 Phase 3:
-LaTeX cover letters
+OpenAI ranking per profile
 
 Phase 4:
-Greenhouse / Lever / generic public career-page collectors
+LaTeX cover letters
 
 Phase 5:
-Google Sheets + n8n + notifications
+Scheduling + notifications
 ```
 
 ---
@@ -152,6 +158,31 @@ job_profile_matches:
 ```
 
 OpenAI query planning will be added later. OpenAI ranking will be added later. Daily automation will be added later. In this phase, profile search queries are manually written in YAML.
+
+## Phase 2C Orchestration
+
+`python -m jobfinder run daily` orchestrates the existing collectors and exporters into one daily-style local run.
+
+It can run in three modes:
+
+- Global mode, using `config/sources.yaml`.
+- Single or selected profile mode, using `--profile <profile_id>`.
+- All-profile mode, using `--all-profiles`.
+
+The command writes dated outputs and latest outputs:
+
+```text
+outputs/YYYY-MM-DD/jobs.csv
+outputs/YYYY-MM-DD/top_jobs.md
+outputs/YYYY-MM-DD/run_summary.json
+outputs/latest/jobs.csv
+outputs/latest/top_jobs.md
+outputs/latest/run_summary.json
+```
+
+`run_summary.json` records the run date, timestamps, profiles run, collectors run, aggregate totals, per-profile collector summaries, global collector summaries, and output paths.
+
+This command is intended to be the future scheduling entrypoint for n8n, GitHub Actions, or another scheduler. It does not perform OpenAI ranking yet. It only collects, stores raw jobs, normalizes, deduplicates, filters, tracks profile-specific discovery, and exports local files.
 
 ## 2. Safety / Compliance Boundaries
 
@@ -2409,9 +2440,7 @@ Build:
 
 - SQLite schema
 - raw job storage
-- manual URL collector
 - Handshake CSV collector
-- SerpAPI collector
 - normalization
 - deduplication
 - eligibility filtering
@@ -2424,32 +2453,92 @@ Goal:
 
 ```bash
 python -m jobfinder db init
-python -m jobfinder run --limit 20 --export-csv --include-handshake-csv
+python -m jobfinder run daily --include-handshake --no-serpapi-google-jobs --no-serpapi-linkedin-public
 ```
 
 ---
 
-### Phase 2 — Ranking
+### Phase 2A - SerpAPI Collectors
 
 Build:
 
-- candidate profile loader
-- `resume_data.json` loader
-- OpenAI ranking with structured JSON
-- AI ranking cache
-- deterministic DFW location bump
-- store fit scores in SQLite
-- export ranked CSV
+- SerpAPI Google Jobs collector
+- SerpAPI Google Search collector for public LinkedIn job URLs
+- `config/sources.yaml` query loading
+- mocked HTTP tests
+- no LinkedIn login or scraping
 
 Goal:
 
 ```bash
-python -m jobfinder run --limit 20 --rank --export-csv
+python -m jobfinder collect serpapi-google-jobs
+python -m jobfinder collect serpapi-linkedin-public
 ```
 
 ---
 
-### Phase 3 — LaTeX Cover Letters
+### Phase 2B - Multi-Profile Search Infrastructure
+
+Build:
+
+- `profile/<profile_id>/` folders
+- profile-specific `search_queries.yaml`
+- profile-aware SerpAPI collection
+- globally deduped jobs
+- profile-specific discovery tracking in `job_profile_sources`
+
+Goal:
+
+```bash
+python -m jobfinder profiles list
+python -m jobfinder collect serpapi-google-jobs --profile data_analyst
+python -m jobfinder collect serpapi-google-jobs --all-profiles
+```
+
+---
+
+### Phase 2C - Daily-Style Orchestration Command
+
+Build:
+
+- `python -m jobfinder run daily`
+- global, selected-profile, and all-profile run modes
+- dated outputs under `outputs/YYYY-MM-DD/`
+- latest outputs under `outputs/latest/`
+- `run_summary.json`
+
+No OpenAI ranking yet.
+
+Goal:
+
+```bash
+python -m jobfinder run daily --all-profiles
+python -m jobfinder run daily --include-handshake --no-serpapi-google-jobs --no-serpapi-linkedin-public
+```
+
+---
+
+### Phase 3 - OpenAI Ranking Per Profile
+
+Build:
+
+- candidate profile loader for ranking
+- `resume_data.json` loader
+- OpenAI ranking with structured JSON
+- AI ranking cache
+- deterministic DFW location bump
+- store profile-specific fit scores
+- export ranked CSV/Markdown
+
+Goal:
+
+```bash
+python -m jobfinder run daily --all-profiles --rank
+```
+
+---
+
+### Phase 4 - LaTeX Cover Letters
 
 Build:
 
@@ -2462,39 +2551,17 @@ Build:
 Goal:
 
 ```bash
-python -m jobfinder run \
-  --limit 20 \
+python -m jobfinder run daily \
+  --all-profiles \
   --rank \
   --cover-letters \
   --cover-format tex \
-  --cover-threshold 7 \
-  --export-csv
+  --cover-threshold 7
 ```
 
 ---
 
-### Phase 4 — More Collectors
-
-Add:
-
-- Greenhouse
-- Lever
-- generic public career pages
-- optional Handshake manual URL ingestion
-
-Goal:
-
-```bash
-python -m jobfinder run \
-  --limit 20 \
-  --rank \
-  --cover-letters \
-  --export-csv
-```
-
----
-
-### Phase 5 — Automation
+### Phase 5 - Scheduling + Notifications
 
 Add:
 

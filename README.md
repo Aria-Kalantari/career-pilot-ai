@@ -148,6 +148,33 @@ python -m jobfinder collect serpapi-linkedin-public --profile ml_ai_eval
 python -m jobfinder collect serpapi-google-jobs --all-profiles
 ```
 
+## Daily-Style Run Command
+
+This is not scheduled automation yet. It is the local command that a future scheduler such as n8n or GitHub Actions can call.
+
+```powershell
+python -m jobfinder run daily --all-profiles
+```
+
+Handshake-only local test without a SerpAPI key:
+
+```powershell
+python -m jobfinder run daily --include-handshake --no-serpapi-google-jobs --no-serpapi-linkedin-public
+```
+
+Outputs are written to both a dated folder and the latest folder:
+
+```text
+outputs/YYYY-MM-DD/jobs.csv
+outputs/YYYY-MM-DD/top_jobs.md
+outputs/YYYY-MM-DD/run_summary.json
+outputs/latest/jobs.csv
+outputs/latest/top_jobs.md
+outputs/latest/run_summary.json
+```
+
+This command does not rank with OpenAI yet. It only collects, dedupes, filters, and exports. Ranking per resume/profile comes in the next phase.
+
 ## Export Results
 
 ```powershell
@@ -230,7 +257,9 @@ Sample files in `examples/` are meant to be committed.
 ## Roadmap
 
 1. Phase 1: local CSV ingestion/export
-2. Phase 2: SerpAPI public search collectors
-3. Phase 3: OpenAI ranking with structured JSON
-4. Phase 4: LaTeX cover letters
-5. Phase 5: Google Sheets/n8n automation
+2. Phase 2A: SerpAPI public search collectors
+3. Phase 2B: multi-profile search infrastructure
+4. Phase 2C: daily-style orchestration command
+5. Phase 3: OpenAI ranking per profile
+6. Phase 4: LaTeX cover letters
+7. Phase 5: scheduling, Google Sheets, and notifications
