@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import csv
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy.orm import Session, sessionmaker
+
+from jobfinder.ai.ranker import description_hash_for_job
+from jobfinder.db import (
+    Base,
+    Job,
+    insert_job_if_new,
+    make_engine,
+    update_job_eligibility,
+    upsert_job_profile_match,
+)
+from jobfinder.exporters.csv_exporter import export_jobs_to_csv
+from jobfinder.exporters.markdown_exporter import export_top_jobs_markdown
+from jobfinder.filtering import evaluate_job_eligibility
+from jobfinder.normalize import normalize_job
+
+
+@pytest.fixture()
+def session(tmp_path: Path) -> Iterator[Session]:
+    engine = make_engine(tmp_path / "jobs.db")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+
+    with session_factory() as db_session:
+        yield db_session
+
+    engine.dispose()
+
+
+def test_profile_specific_csv_export_includes_ranking_fields(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    job = _insert_ranked_job(
+        session,
+        title="Data Analyst Intern",
+        url="https://example.com/jobs/1",
+        score=8.0,
+        priority="high",
+    )
+    _insert_job(session, title="Unranked Data Science Intern", url="https://example.com/jobs/2")
+    session.commit()
+    output_path = tmp_path / "ranked.csv"
+
+    count = export_jobs_to_csv(
+        session,
+        output_path,
+        profile_id="data_analyst",
+        ranked_only=True,
+    )
+
+    rows = _read_csv(output_path)
+    assert count == 1
+    assert rows[0]["id"] == str(job.id)
+    assert rows[0]["profile_id"] == "data_analyst"
+    assert rows[0]["final_fit_score"] == "8.0"
+    assert rows[0]["matched_skills"] == "SQL; Python"
+    assert rows[0]["warnings"] == "Check timing"
+
+
+def test_ranked_markdown_sorts_by_score_then_priority(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    _insert_ranked_job(
+        session,
+        title="Lower Score Data Analyst Intern",
+        url="https://example.com/jobs/1",
+        score=8.0,
+        priority="high",
+    )
+    _insert_ranked_job(
+        session,
+        title="Medium Priority Data Analyst Intern",
+        url="https://example.com/jobs/2",
+        score=9.0,
+        priority="medium",
+    )
+    _insert_ranked_job(
+        session,
+        title="High Priority Data Analyst Intern",
+        url="https://example.com/jobs/3",
+        score=9.0,
+        priority="high",
+    )
+    session.commit()
+    output_path = tmp_path / "ranked.md"
+
+    count = export_top_jobs_markdown(
+        session,
+        output_path,
+        profile_id="data_analyst",
+        ranked_only=True,
+    )
+
+    content = output_path.read_text(encoding="utf-8")
+    assert count == 3
+    assert content.index("High Priority Data Analyst Intern") < content.index(
+        "Medium Priority Data Analyst Intern"
+    )
+    assert content.index("Medium Priority Data Analyst Intern") < content.index(
+        "Lower Score Data Analyst Intern"
+    )
+    assert "Why it matches" in content
+    assert "Warnings: Check timing" in content
+
+
+def _insert_ranked_job(
+    session: Session,
+    *,
+    title: str,
+    url: str,
+    score: float,
+    priority: str,
+) -> Job:
+    job = _insert_job(session, title=title, url=url)
+    upsert_job_profile_match(
+        job_id=job.id,
+        profile_id="data_analyst",
+        model="test-model",
+        description_hash=description_hash_for_job(job),
+        ranking={
+            "fit_score": score,
+            "apply_recommendation": "apply",
+            "priority": priority,
+            "fit_reason": "Strong match.",
+            "matched_skills": ["SQL", "Python"],
+            "missing_requirements": [],
+            "resume_keywords_to_emphasize": ["analytics"],
+            "cover_letter_angle": "Emphasize dashboards.",
+            "location_advantage": False,
+            "location_reason": "",
+            "deep_technical_match": False,
+            "deep_technical_match_reason": "",
+            "degree_warning": "",
+            "warnings": ["Check timing"],
+        },
+        session=session,
+    )
+    return job
+
+
+def _insert_job(session: Session, *, title: str, url: str) -> Job:
+    normalized_job = normalize_job(
+        {
+            "title": title,
+            "company": "Acme",
+            "location": "Dallas, TX",
+            "url": url,
+            "source": "test",
+            "description": "Fall 2026 internship with SQL dashboards.",
+        }
+    )
+    job_id, _ = insert_job_if_new(normalized_job, session)
+    update_job_eligibility(job_id, evaluate_job_eligibility(normalized_job), session)
+    job = session.get(Job, job_id)
+    assert job is not None
+    return job
+
+
+def _read_csv(path: Path) -> list[dict[str, str]]:
+    with path.open("r", encoding="utf-8", newline="") as csv_file:
+        return list(csv.DictReader(csv_file))

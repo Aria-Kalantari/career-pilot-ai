@@ -173,7 +173,26 @@ outputs/latest/top_jobs.md
 outputs/latest/run_summary.json
 ```
 
-This command does not rank with OpenAI yet. It only collects, dedupes, filters, and exports. Ranking per resume/profile comes in the next phase.
+By default this command only collects, dedupes, filters, and exports. Add `--rank` with `--profile` or `--all-profiles` to run OpenAI ranking before writing exports.
+
+## OpenAI Ranking Per Profile
+
+Ranking compares eligible/maybe jobs against a specific saved profile/resume. It requires a local `.env` file with:
+
+```text
+OPENAI_API_KEY=your_key_here
+OPENAI_RANK_MODEL=
+```
+
+If `OPENAI_RANK_MODEL` is blank, the code uses the single default ranking model constant. Ranking uses structured output, stores results in `job_profile_matches`, and does not generate cover letters yet.
+
+```powershell
+python -m jobfinder rank profile --profile data_analyst --limit 20
+python -m jobfinder rank all --limit-per-profile 20
+python -m jobfinder export top-jobs --profile data_analyst --ranked-only
+python -m jobfinder export csv --profile data_analyst --ranked-only
+python -m jobfinder run daily --all-profiles --rank
+```
 
 ## Export Results
 
@@ -260,6 +279,6 @@ Sample files in `examples/` are meant to be committed.
 2. Phase 2A: SerpAPI public search collectors
 3. Phase 2B: multi-profile search infrastructure
 4. Phase 2C: daily-style orchestration command
-5. Phase 3: OpenAI ranking per profile
+5. Phase 3A: OpenAI ranking per profile
 6. Phase 4: LaTeX cover letters
 7. Phase 5: scheduling, Google Sheets, and notifications

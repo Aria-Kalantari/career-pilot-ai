@@ -93,8 +93,8 @@ Multi-profile search infrastructure
 Phase 2C:
 Daily-style orchestration command
 
-Phase 3:
-OpenAI ranking per profile
+Phase 3A:
+OpenAI ranking per profile with Structured Outputs
 
 Phase 4:
 LaTeX cover letters
@@ -183,6 +183,43 @@ outputs/latest/run_summary.json
 `run_summary.json` records the run date, timestamps, profiles run, collectors run, aggregate totals, per-profile collector summaries, global collector summaries, and output paths.
 
 This command is intended to be the future scheduling entrypoint for n8n, GitHub Actions, or another scheduler. It does not perform OpenAI ranking yet. It only collects, stores raw jobs, normalizes, deduplicates, filters, tracks profile-specific discovery, and exports local files.
+
+## Phase 3A - OpenAI Ranking Per Profile
+
+Phase 3A adds profile-specific OpenAI ranking without cover-letter generation.
+
+Ranking behavior:
+
+- Load one profile from `profile/<profile_id>/`.
+- Select eligible/maybe jobs that do not already have a current ranking for the same profile, model, and job description hash.
+- Use OpenAI Structured Outputs with a strict Pydantic schema for predictable ranking data.
+- Store results in `job_profile_matches`, not directly on the globally deduped `jobs` row.
+- Preserve global job deduplication while allowing different profiles to score the same job differently.
+- Export ranked CSV and Markdown views with `--profile` and `--ranked-only`.
+
+The ranking schema should include:
+
+- fit score
+- apply/maybe/skip recommendation
+- priority
+- fit reason
+- matched skills
+- missing requirements
+- resume keywords to emphasize
+- location advantage
+- deep technical match
+- degree and warning fields
+
+Commands:
+
+```text
+python -m jobfinder rank profile --profile data_analyst --limit 20
+python -m jobfinder rank all --limit-per-profile 20
+python -m jobfinder export top-jobs --profile data_analyst --ranked-only
+python -m jobfinder run daily --all-profiles --rank
+```
+
+Do not generate cover letters in Phase 3A. LaTeX cover letters are a later phase.
 
 ## 2. Safety / Compliance Boundaries
 
@@ -2518,17 +2555,18 @@ python -m jobfinder run daily --include-handshake --no-serpapi-google-jobs --no-
 
 ---
 
-### Phase 3 - OpenAI Ranking Per Profile
+### Phase 3A - OpenAI Ranking Per Profile
 
 Build:
 
 - candidate profile loader for ranking
 - `resume_data.json` loader
-- OpenAI ranking with structured JSON
-- AI ranking cache
-- deterministic DFW location bump
+- OpenAI ranking with Structured Outputs and a Pydantic schema
+- profile-specific ranking cache in `job_profile_matches`
 - store profile-specific fit scores
 - export ranked CSV/Markdown
+
+No cover letters yet.
 
 Goal:
 

@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from jobfinder.ai.openai_client import get_openai_client, get_rank_model
 from jobfinder.config import load_sources_config
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR
 from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
@@ -15,6 +16,7 @@ from jobfinder.pipeline import (
     collect_serpapi_linkedin_public_to_db,
 )
 from jobfinder.profiles import list_profile_ids
+from jobfinder.ranking_pipeline import rank_jobs_for_all_profiles, rank_jobs_for_profile
 from jobfinder.run_summary import create_run_output_dirs, write_run_summary
 
 
@@ -41,6 +43,10 @@ def run_profile_collection(
     export_csv: bool = True,
     export_top_jobs: bool = True,
     output_date: date | None = None,
+    rank: bool = False,
+    rank_limit_per_profile: int = 20,
+    rank_client: Any | None = None,
+    rank_model: str | None = None,
 ) -> dict[str, Any]:
     if profiles and all_profiles:
         raise ValueError("Use either profiles or all_profiles, not both.")
@@ -54,6 +60,9 @@ def run_profile_collection(
     output_paths = create_run_output_dirs(run_date)
     profile_ids = _resolve_profiles(profiles, all_profiles)
     config = load_sources_config() if serpapi_enabled else {}
+
+    if rank and profile_ids is None:
+        raise ValueError("Use --profile or --all-profiles when running with --rank.")
 
     summary = _empty_run_summary(
         run_date=run_date,
@@ -89,12 +98,24 @@ def run_profile_collection(
                 include_serpapi_linkedin_public=include_serpapi_linkedin_public,
             )
 
+    if rank:
+        summary["ranking"] = _run_rankings(
+            session=session,
+            profile_ids=profile_ids or [],
+            all_profiles=all_profiles,
+            rank_client=rank_client,
+            rank_model=rank_model,
+            rank_limit_per_profile=rank_limit_per_profile,
+        )
+
     _write_exports(
         session=session,
         output_paths=output_paths,
         summary=summary,
         export_csv_enabled=export_csv,
         export_top_jobs_enabled=export_top_jobs,
+        profile_id=_single_profile_id(profile_ids),
+        ranked_only=rank,
     )
 
     summary["finished_at"] = _utc_now()
@@ -168,24 +189,37 @@ def _write_exports(
     summary: dict[str, Any],
     export_csv_enabled: bool,
     export_top_jobs_enabled: bool,
+    profile_id: str | None,
+    ranked_only: bool,
 ) -> None:
     outputs = summary["outputs"]
 
     if export_csv_enabled:
-        outputs["jobs_csv_rows"] = export_jobs_to_csv(session, output_paths["jobs_csv"])
+        outputs["jobs_csv_rows"] = export_jobs_to_csv(
+            session,
+            output_paths["jobs_csv"],
+            profile_id=profile_id,
+            ranked_only=ranked_only,
+        )
         outputs["latest_jobs_csv_rows"] = export_jobs_to_csv(
             session,
             output_paths["latest_jobs_csv"],
+            profile_id=profile_id,
+            ranked_only=ranked_only,
         )
 
     if export_top_jobs_enabled:
         outputs["top_jobs_md_rows"] = export_top_jobs_markdown(
             session,
             output_paths["top_jobs_md"],
+            profile_id=profile_id,
+            ranked_only=ranked_only,
         )
         outputs["latest_top_jobs_md_rows"] = export_top_jobs_markdown(
             session,
             output_paths["latest_top_jobs_md"],
+            profile_id=profile_id,
+            ranked_only=ranked_only,
         )
 
 
@@ -205,6 +239,7 @@ def _empty_run_summary(
         "totals": _empty_totals(),
         "per_profile": {},
         "global": {},
+        "ranking": {},
         "outputs": {
             "jobs_csv": str(output_paths["jobs_csv"]),
             "top_jobs_md": str(output_paths["top_jobs_md"]),
@@ -238,6 +273,62 @@ def _resolve_profiles(profiles: list[str] | None, all_profiles: bool) -> list[st
         return list_profile_ids()
     if profiles:
         return profiles
+    return None
+
+
+def _run_rankings(
+    *,
+    session: Session,
+    profile_ids: list[str],
+    all_profiles: bool,
+    rank_client: Any | None,
+    rank_model: str | None,
+    rank_limit_per_profile: int,
+) -> dict[str, Any]:
+    client = rank_client or get_openai_client()
+    model = rank_model or get_rank_model()
+
+    if all_profiles:
+        return rank_jobs_for_all_profiles(
+            session=session,
+            client=client,
+            model=model,
+            limit_per_profile=rank_limit_per_profile,
+        )
+
+    profile_summaries = {
+        profile_id: rank_jobs_for_profile(
+            profile_id=profile_id,
+            session=session,
+            client=client,
+            model=model,
+            limit=rank_limit_per_profile,
+        )
+        for profile_id in profile_ids
+    }
+
+    return {
+        "model": model,
+        "profiles": profile_summaries,
+        "total_candidates": sum(
+            profile_summary["total_candidates"] for profile_summary in profile_summaries.values()
+        ),
+        "total_ranked": sum(
+            profile_summary["total_ranked"] for profile_summary in profile_summaries.values()
+        ),
+        "total_skipped_cached": sum(
+            profile_summary["total_skipped_cached"]
+            for profile_summary in profile_summaries.values()
+        ),
+        "total_errors": sum(
+            profile_summary["total_errors"] for profile_summary in profile_summaries.values()
+        ),
+    }
+
+
+def _single_profile_id(profile_ids: list[str] | None) -> str | None:
+    if profile_ids is not None and len(profile_ids) == 1:
+        return profile_ids[0]
     return None
 
 

@@ -97,12 +97,84 @@ def test_run_daily_accepts_multiple_profile_options(
     assert "Profiles: data_analyst, data_science" in result.output
 
 
+def test_rank_profile_missing_openai_key_gives_clean_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing_client() -> object:
+        raise RuntimeError("OPENAI_API_KEY must be set in your environment or .env file.")
+
+    monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
+    monkeypatch.setattr("jobfinder.cli.get_openai_client", missing_client)
+
+    result = CliRunner().invoke(
+        app,
+        ["rank", "profile", "--profile", "data_analyst"],
+    )
+
+    assert result.exit_code == 1
+    assert "OPENAI_API_KEY must be set" in result.output
+
+
+def test_run_daily_with_rank_requires_profile_or_all_profiles() -> None:
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--rank",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "Use --profile or --all-profiles with --rank." in result.output
+
+
+def test_run_daily_with_rank_passes_ranking_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_run_profile_collection(**kwargs) -> dict[str, Any]:
+        captured.update(kwargs)
+        return _run_summary(profiles=["data_analyst"], ranked=True)
+
+    fake_client = object()
+    monkeypatch.setattr("jobfinder.cli._load_openai_client_and_model", lambda: (fake_client, "m"))
+    monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
+    monkeypatch.setattr("jobfinder.cli.get_session", _fake_session)
+    monkeypatch.setattr("jobfinder.cli.run_profile_collection", fake_run_profile_collection)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--profile",
+            "data_analyst",
+            "--rank",
+            "--rank-limit-per-profile",
+            "7",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["rank"] is True
+    assert captured["rank_limit_per_profile"] == 7
+    assert captured["rank_client"] is fake_client
+    assert captured["rank_model"] == "m"
+    assert "Ranking:" in result.output
+
+
 @contextmanager
 def _fake_session():
     yield object()
 
 
-def _run_summary(profiles: list[str] | None = None) -> dict[str, Any]:
+def _run_summary(profiles: list[str] | None = None, ranked: bool = False) -> dict[str, Any]:
     return {
         "run_date": "2026-05-02",
         "started_at": "2026-05-02T00:00:00+00:00",
@@ -122,6 +194,14 @@ def _run_summary(profiles: list[str] | None = None) -> dict[str, Any]:
         },
         "per_profile": {},
         "global": {},
+        "ranking": {
+            "model": "m",
+            "total_ranked": 1,
+            "total_skipped_cached": 0,
+            "total_errors": 0,
+        }
+        if ranked
+        else {},
         "outputs": {
             "latest_jobs_csv": "outputs/latest/jobs.csv",
             "latest_top_jobs_md": "outputs/latest/top_jobs.md",

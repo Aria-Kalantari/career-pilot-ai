@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Text,
+    UniqueConstraint,
     create_engine,
     event,
     select,
@@ -30,6 +32,12 @@ DATA_DIR = PROJECT_ROOT / "data"
 HANDSHAKE_EXPORTS_DIR = DATA_DIR / "handshake_exports"
 OUTPUTS_DIR = PROJECT_ROOT / "outputs"
 DEFAULT_DB_PATH = DATA_DIR / "jobs.db"
+DEFAULT_RANK_ELIGIBLE_STATUSES = [
+    "eligible",
+    "maybe",
+    "maybe_degree_warning",
+    "maybe_citizenship_warning",
+]
 
 
 class Base(DeclarativeBase):
@@ -204,6 +212,51 @@ class JobProfileSource(Base):
     source_query: Mapped[str | None] = mapped_column(Text)
     first_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
     last_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class JobProfileMatch(Base):
+    __tablename__ = "job_profile_matches"
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id",
+            "profile_id",
+            "description_hash",
+            "model",
+            name="uq_job_profile_match_current",
+        ),
+        Index("idx_job_profile_matches_job_id", "job_id"),
+        Index("idx_job_profile_matches_profile_id", "profile_id"),
+        Index("idx_job_profile_matches_score", "final_fit_score"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), nullable=False)
+    profile_id: Mapped[str] = mapped_column(Text, nullable=False)
+    description_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+
+    base_fit_score: Mapped[float | None] = mapped_column(Float)
+    final_fit_score: Mapped[float | None] = mapped_column(Float)
+    apply_recommendation: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[str | None] = mapped_column(Text)
+    fit_reason: Mapped[str | None] = mapped_column(Text)
+    matched_skills_json: Mapped[str | None] = mapped_column(Text)
+    missing_requirements_json: Mapped[str | None] = mapped_column(Text)
+    resume_keywords_to_emphasize_json: Mapped[str | None] = mapped_column(Text)
+    cover_letter_angle: Mapped[str | None] = mapped_column(Text)
+    location_advantage: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    location_reason: Mapped[str | None] = mapped_column(Text)
+    deep_technical_match: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    deep_technical_match_reason: Mapped[str | None] = mapped_column(Text)
+    degree_warning: Mapped[str | None] = mapped_column(Text)
+    warnings_json: Mapped[str | None] = mapped_column(Text)
+    response_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class AIRanking(Base):
@@ -421,6 +474,103 @@ def update_job_eligibility(
     session.flush()
 
 
+def get_unranked_jobs_for_profile(
+    profile_id: str,
+    session: Session,
+    limit: int | None = None,
+    eligible_statuses: list[str] | None = None,
+    model: str | None = None,
+) -> list[Job]:
+    statuses = eligible_statuses or DEFAULT_RANK_ELIGIBLE_STATUSES
+    statement = (
+        select(Job)
+        .where(Job.eligibility_status.in_(statuses))
+        .order_by(Job.date_found.desc(), Job.id.desc())
+    )
+
+    unranked_jobs: list[Job] = []
+    for job in session.scalars(statement):
+        description_hash = _description_hash_for_job(job)
+        existing_statement = select(JobProfileMatch).where(
+            JobProfileMatch.job_id == job.id,
+            JobProfileMatch.profile_id == profile_id,
+            JobProfileMatch.description_hash == description_hash,
+        )
+        if model is not None:
+            existing_statement = existing_statement.where(JobProfileMatch.model == model)
+
+        if session.scalar(existing_statement) is not None:
+            continue
+
+        unranked_jobs.append(job)
+        if limit is not None and len(unranked_jobs) >= limit:
+            break
+
+    return unranked_jobs
+
+
+def upsert_job_profile_match(
+    job_id: int,
+    profile_id: str,
+    model: str,
+    description_hash: str,
+    ranking: dict[str, Any],
+    session: Session,
+) -> int:
+    now = _utc_now()
+    existing_match = session.scalar(
+        select(JobProfileMatch).where(
+            JobProfileMatch.job_id == job_id,
+            JobProfileMatch.profile_id == profile_id,
+            JobProfileMatch.description_hash == description_hash,
+            JobProfileMatch.model == model,
+        )
+    )
+
+    response_json = json.dumps(ranking, ensure_ascii=False, sort_keys=True, default=str)
+    updates = {
+        "base_fit_score": _optional_float(ranking.get("fit_score")),
+        "final_fit_score": _optional_float(ranking.get("fit_score")),
+        "apply_recommendation": _optional_string(ranking.get("apply_recommendation")),
+        "priority": _optional_string(ranking.get("priority")),
+        "fit_reason": _optional_string(ranking.get("fit_reason")),
+        "matched_skills_json": _json_list(ranking.get("matched_skills")),
+        "missing_requirements_json": _json_list(ranking.get("missing_requirements")),
+        "resume_keywords_to_emphasize_json": _json_list(
+            ranking.get("resume_keywords_to_emphasize")
+        ),
+        "cover_letter_angle": _optional_string(ranking.get("cover_letter_angle")),
+        "location_advantage": int(bool(ranking.get("location_advantage"))),
+        "location_reason": _optional_string(ranking.get("location_reason")),
+        "deep_technical_match": int(bool(ranking.get("deep_technical_match"))),
+        "deep_technical_match_reason": _optional_string(
+            ranking.get("deep_technical_match_reason")
+        ),
+        "degree_warning": _optional_string(ranking.get("degree_warning")),
+        "warnings_json": _json_list(ranking.get("warnings")),
+        "response_json": response_json,
+        "updated_at": now,
+    }
+
+    if existing_match is not None:
+        for field_name, value in updates.items():
+            setattr(existing_match, field_name, value)
+        session.flush()
+        return existing_match.id
+
+    new_match = JobProfileMatch(
+        job_id=job_id,
+        profile_id=profile_id,
+        description_hash=description_hash,
+        model=model,
+        created_at=now,
+        **updates,
+    )
+    session.add(new_match)
+    session.flush()
+    return new_match.id
+
+
 def _upsert_job_source(
     job_id: int,
     job: JobNormalized,
@@ -466,3 +616,34 @@ def _format_datetime(value: datetime) -> str:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _description_hash_for_job(job: Job) -> str:
+    payload = {
+        "title": job.title,
+        "company": job.company,
+        "location": job.location,
+        "description": job.description,
+        "canonical_url": job.canonical_url,
+    }
+    serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _json_list(value: object) -> str:
+    if not isinstance(value, list):
+        value = []
+    return json.dumps([str(item) for item in value], ensure_ascii=False, sort_keys=True)
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None:
+        return None
+    return float(value)
+
+
+def _optional_string(value: object) -> str | None:
+    if value is None:
+        return None
+    text_value = str(value).strip()
+    return text_value or None

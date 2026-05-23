@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
-from jobfinder.db import Job
+from jobfinder.db import Job, JobProfileMatch
 
 
 DEFAULT_MARKDOWN_STATUSES = [
@@ -23,15 +24,19 @@ STATUS_PRIORITY = {
     "maybe_citizenship_warning": 3,
 }
 
+RANK_PRIORITY = {"high": 3, "medium": 2, "low": 1}
+
 
 def export_top_jobs_markdown(
     session: Session,
     output_path: Path,
     limit: int = 25,
     eligibility_statuses: list[str] | None = None,
+    profile_id: str | None = None,
+    ranked_only: bool = False,
 ) -> int:
     statuses = eligibility_statuses or DEFAULT_MARKDOWN_STATUSES
-    jobs = _query_top_jobs(session, statuses, limit)
+    rows = _query_top_job_rows(session, statuses, limit, profile_id, ranked_only)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     lines = [
@@ -41,23 +46,81 @@ def export_top_jobs_markdown(
         "",
     ]
 
-    for index, job in enumerate(jobs, start=1):
-        lines.extend(_format_job(index, job))
+    for index, (job, match) in enumerate(rows, start=1):
+        lines.extend(_format_job(index, job, match))
 
     output_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
-    return len(jobs)
+    return len(rows)
 
 
-def _query_top_jobs(session: Session, statuses: list[str], limit: int) -> list[Job]:
+def _query_top_job_rows(
+    session: Session,
+    statuses: list[str],
+    limit: int,
+    profile_id: str | None,
+    ranked_only: bool,
+) -> list[tuple[Job, JobProfileMatch | None]]:
+    if profile_id is not None:
+        rows = _query_profile_rows(session, statuses, profile_id, ranked_only)
+        rows.sort(key=_ranked_sort_key)
+        return rows[:limit]
+    if ranked_only:
+        rows = _query_all_ranked_rows(session, statuses)
+        rows.sort(key=_ranked_sort_key)
+        return rows[:limit]
+
     jobs = list(session.scalars(select(Job).where(Job.eligibility_status.in_(statuses))))
     jobs.sort(key=_sort_key)
-    return jobs[:limit]
+    return [(job, None) for job in jobs[:limit]]
+
+
+def _query_profile_rows(
+    session: Session,
+    statuses: list[str],
+    profile_id: str,
+    ranked_only: bool,
+) -> list[tuple[Job, JobProfileMatch | None]]:
+    join_condition = and_(
+        JobProfileMatch.job_id == Job.id,
+        JobProfileMatch.profile_id == profile_id,
+    )
+    statement = select(Job, JobProfileMatch)
+    if ranked_only:
+        statement = statement.join(JobProfileMatch, join_condition)
+    else:
+        statement = statement.outerjoin(JobProfileMatch, join_condition)
+    statement = statement.where(Job.eligibility_status.in_(statuses))
+    return [(job, match) for job, match in session.execute(statement).all()]
+
+
+def _query_all_ranked_rows(
+    session: Session,
+    statuses: list[str],
+) -> list[tuple[Job, JobProfileMatch | None]]:
+    statement = (
+        select(Job, JobProfileMatch)
+        .join(JobProfileMatch, JobProfileMatch.job_id == Job.id)
+        .where(Job.eligibility_status.in_(statuses))
+    )
+    return [(job, match) for job, match in session.execute(statement).all()]
 
 
 def _sort_key(job: Job) -> tuple[int, float, float]:
     return (
         STATUS_PRIORITY.get(job.eligibility_status or "", 99),
         -float(job.fit_score if job.fit_score is not None else -1),
+        -_timestamp(job.date_found or job.first_seen_at),
+    )
+
+
+def _ranked_sort_key(row: tuple[Job, JobProfileMatch | None]) -> tuple[int, float, int, float]:
+    job, match = row
+    if match is None:
+        return (1, 0, 0, -_timestamp(job.date_found or job.first_seen_at))
+    return (
+        0,
+        -float(match.final_fit_score if match.final_fit_score is not None else -1),
+        -RANK_PRIORITY.get(match.priority or "", 0),
         -_timestamp(job.date_found or job.first_seen_at),
     )
 
@@ -74,7 +137,7 @@ def _timestamp(value: str | None) -> float:
     return parsed.timestamp()
 
 
-def _format_job(index: int, job: Job) -> list[str]:
+def _format_job(index: int, job: Job, match: JobProfileMatch | None = None) -> list[str]:
     company = job.company or "Unknown Company"
     title = job.title or "Unknown Title"
     lines = [
@@ -90,8 +153,22 @@ def _format_job(index: int, job: Job) -> list[str]:
         _append_field(lines, "Citizenship/clearance warning", job.citizenship_clearance_reason)
     if job.low_quality_warning:
         _append_field(lines, "Low-quality warning", job.low_quality_reason)
-    _append_field(lines, "Fit score", job.fit_score)
-    _append_field(lines, "Recommendation", job.apply_recommendation)
+    if match is not None:
+        _append_field(lines, "Profile", match.profile_id)
+        _append_field(lines, "Fit score", match.final_fit_score)
+        _append_field(lines, "Recommendation", match.apply_recommendation)
+        _append_field(lines, "Priority", match.priority)
+        _append_field(lines, "Why it matches", match.fit_reason)
+        _append_field(lines, "Matched skills", _json_list_as_text(match.matched_skills_json))
+        _append_field(
+            lines,
+            "Missing requirements",
+            _json_list_as_text(match.missing_requirements_json),
+        )
+        _append_field(lines, "Warnings", _json_list_as_text(match.warnings_json))
+    else:
+        _append_field(lines, "Fit score", job.fit_score)
+        _append_field(lines, "Recommendation", job.apply_recommendation)
     _append_field(lines, "URL", job.url)
     lines.append("")
     return lines
@@ -101,3 +178,15 @@ def _append_field(lines: list[str], label: str, value: object) -> None:
     if value is None or value == "":
         return
     lines.append(f"- {label}: {value}")
+
+
+def _json_list_as_text(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        loaded = json.loads(value)
+    except json.JSONDecodeError:
+        return value
+    if not isinstance(loaded, list):
+        return ""
+    return "; ".join(str(item) for item in loaded)

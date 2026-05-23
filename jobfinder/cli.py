@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 from dotenv import load_dotenv
 
+from jobfinder.ai.openai_client import get_openai_client, get_rank_model
 from jobfinder.config import load_sources_config
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR, get_session, init_database
 from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
@@ -17,6 +18,7 @@ from jobfinder.pipeline import (
     collect_serpapi_linkedin_public_to_db,
 )
 from jobfinder.profiles import list_profile_ids
+from jobfinder.ranking_pipeline import rank_jobs_for_all_profiles, rank_jobs_for_profile
 
 
 app = typer.Typer(help="Fall Internship Finder command line interface.")
@@ -25,6 +27,7 @@ collect_app = typer.Typer(help="Collection commands.")
 export_app = typer.Typer(help="Export commands.")
 profiles_app = typer.Typer(help="Profile commands.")
 run_app = typer.Typer(help="Daily-style orchestration commands.")
+rank_app = typer.Typer(help="OpenAI ranking commands.")
 
 
 @db_app.command("init")
@@ -169,6 +172,16 @@ def export_csv(
         "--eligible-only",
         help="Export only eligible and maybe jobs.",
     ),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help="Include ranking fields for this profile.",
+    ),
+    ranked_only: bool = typer.Option(
+        False,
+        "--ranked-only",
+        help="Export only jobs with profile-specific rankings.",
+    ),
 ) -> None:
     """Export jobs from SQLite to CSV."""
     init_database()
@@ -179,6 +192,8 @@ def export_csv(
             output_path=output,
             only_new=only_new,
             eligibility_statuses=eligibility_statuses,
+            profile_id=profile,
+            ranked_only=ranked_only,
         )
 
     typer.echo(f"Exported {count} jobs to {output}")
@@ -198,6 +213,16 @@ def export_top_jobs(
         "--eligible-only",
         help="Export only eligible and maybe jobs.",
     ),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help="Include ranking fields for this profile.",
+    ),
+    ranked_only: bool = typer.Option(
+        False,
+        "--ranked-only",
+        help="Export only jobs with profile-specific rankings.",
+    ),
 ) -> None:
     """Export a Markdown summary of top local jobs."""
     init_database()
@@ -208,6 +233,8 @@ def export_top_jobs(
             output_path=output,
             limit=limit,
             eligibility_statuses=eligibility_statuses,
+            profile_id=profile,
+            ranked_only=ranked_only,
         )
 
     typer.echo(f"Exported {count} top jobs to {output}")
@@ -226,6 +253,59 @@ def list_profiles() -> None:
 
 
 app.add_typer(profiles_app, name="profiles")
+
+
+@rank_app.command("profile")
+def rank_profile(
+    profile: str = typer.Option(
+        ...,
+        "--profile",
+        help="Profile ID to rank against.",
+    ),
+    limit: int = typer.Option(20, "--limit", "-n", help="Maximum jobs to rank."),
+) -> None:
+    """Rank eligible jobs against one profile using OpenAI."""
+    init_database()
+    client, model = _load_openai_client_and_model()
+    with get_session() as session:
+        summary = rank_jobs_for_profile(
+            profile_id=profile,
+            session=session,
+            client=client,
+            model=model,
+            limit=limit,
+        )
+
+    _print_ranking_summary(f"Ranking complete for profile: {profile}", summary)
+
+
+@rank_app.command("all")
+def rank_all(
+    limit_per_profile: int = typer.Option(
+        20,
+        "--limit-per-profile",
+        "-n",
+        help="Maximum jobs to rank per profile.",
+    ),
+) -> None:
+    """Rank eligible jobs against every profile using OpenAI."""
+    init_database()
+    client, model = _load_openai_client_and_model()
+    with get_session() as session:
+        summary = rank_jobs_for_all_profiles(
+            session=session,
+            client=client,
+            model=model,
+            limit_per_profile=limit_per_profile,
+        )
+
+    typer.echo("Ranking complete for all profiles.")
+    for profile_id, profile_summary in summary["profiles"].items():
+        typer.echo("")
+        _print_ranking_summary(f"Profile: {profile_id}", profile_summary)
+
+
+app.add_typer(rank_app, name="rank")
 
 
 @run_app.command("daily")
@@ -265,13 +345,29 @@ def run_daily(
         "--export-top-jobs/--no-export-top-jobs",
         help="Write Markdown top-jobs output files.",
     ),
+    rank: bool = typer.Option(
+        False,
+        "--rank/--no-rank",
+        help="Rank collected eligible/maybe jobs against selected profiles.",
+    ),
+    rank_limit_per_profile: int = typer.Option(
+        20,
+        "--rank-limit-per-profile",
+        help="Maximum jobs to rank per profile.",
+    ),
 ) -> None:
     """Collect, dedupe, filter, and export local daily-style outputs."""
     if profile and all_profiles:
         raise typer.BadParameter("Use either --profile or --all-profiles, not both.")
+    if rank and not (profile or all_profiles):
+        raise typer.BadParameter("Use --profile or --all-profiles with --rank.")
 
     serpapi_enabled = include_serpapi_google_jobs or include_serpapi_linkedin_public
     api_key = _load_serpapi_api_key() if serpapi_enabled else None
+    rank_client = None
+    rank_model = None
+    if rank:
+        rank_client, rank_model = _load_openai_client_and_model()
 
     init_database()
     with get_session() as session:
@@ -285,6 +381,10 @@ def run_daily(
             include_serpapi_linkedin_public=include_serpapi_linkedin_public,
             export_csv=export_csv_enabled,
             export_top_jobs=export_top_jobs_enabled,
+            rank=rank,
+            rank_limit_per_profile=rank_limit_per_profile,
+            rank_client=rank_client,
+            rank_model=rank_model,
         )
 
     _print_run_summary(summary)
@@ -304,6 +404,14 @@ def _load_serpapi_api_key() -> str:
         typer.echo("SERPAPI_API_KEY must be set in your environment or .env file.")
         raise typer.Exit(code=1)
     return api_key
+
+
+def _load_openai_client_and_model() -> tuple[object, str]:
+    try:
+        return get_openai_client(), get_rank_model()
+    except RuntimeError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from error
 
 
 def _print_collection_summary(title: str, summary: dict) -> None:
@@ -358,6 +466,24 @@ def _print_run_summary(summary: dict) -> None:
     if "latest_top_jobs_md_rows" in outputs:
         typer.echo(f"- Top jobs Markdown: {outputs.get('latest_top_jobs_md')}")
     typer.echo(f"- Run summary JSON: {outputs.get('latest_run_summary_json')}")
+    if summary.get("ranking"):
+        ranking = summary["ranking"]
+        typer.echo("Ranking:")
+        typer.echo(f"- Model: {ranking.get('model')}")
+        typer.echo(f"- Ranked: {ranking.get('total_ranked', 0)}")
+        typer.echo(f"- Cached/skipped: {ranking.get('total_skipped_cached', 0)}")
+        typer.echo(f"- Errors: {ranking.get('total_errors', 0)}")
+
+
+def _print_ranking_summary(title: str, summary: dict) -> None:
+    typer.echo(title)
+    typer.echo(f"Model: {summary['model']}")
+    typer.echo(f"Candidates: {summary['total_candidates']}")
+    typer.echo(f"Ranked: {summary['total_ranked']}")
+    typer.echo(f"Cached/skipped: {summary['total_skipped_cached']}")
+    typer.echo(f"Errors: {summary['total_errors']}")
+    for error in summary["errors"]:
+        typer.echo(f"- {error}")
 
 
 def _profile_ids_for_collection(profile: str | None, all_profiles: bool) -> list[str] | None:
