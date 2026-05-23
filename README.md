@@ -121,6 +121,33 @@ python -m jobfinder collect serpapi-google-jobs
 python -m jobfinder collect serpapi-linkedin-public
 ```
 
+## Multi-Profile Searches
+
+Profiles live in:
+
+```text
+profile/<profile_id>/
+```
+
+Each profile has:
+
+```text
+candidate_profile.md
+resume_data.json
+search_queries.yaml
+```
+
+The current system does not automatically generate search queries from resumes yet. Profile-specific queries are manually saved in `search_queries.yaml` so daily runs can stay reproducible. A future phase may use AI to suggest or update queries occasionally, but saved query files should remain the stable source for routine collection.
+
+Future phases will add OpenAI query planning and profile-specific job ranking. For now, the system can collect SerpAPI results using the saved queries for a single profile or every profile.
+
+```powershell
+python -m jobfinder profiles list
+python -m jobfinder collect serpapi-google-jobs --profile data_analyst
+python -m jobfinder collect serpapi-linkedin-public --profile ml_ai_eval
+python -m jobfinder collect serpapi-google-jobs --all-profiles
+```
+
 ## Export Results
 
 ```powershell

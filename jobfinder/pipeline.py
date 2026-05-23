@@ -8,9 +8,15 @@ from sqlalchemy.orm import Session
 from jobfinder.collectors.handshake_csv import collect_handshake_csv_jobs
 from jobfinder.collectors.serpapi_google_jobs import SerpAPIGoogleJobsCollector
 from jobfinder.collectors.serpapi_web_search import SerpAPIWebSearchCollector
-from jobfinder.db import insert_job_if_new, insert_raw_job, update_job_eligibility
+from jobfinder.db import (
+    insert_job_if_new,
+    insert_raw_job,
+    update_job_eligibility,
+    upsert_job_profile_source,
+)
 from jobfinder.filtering import evaluate_job_eligibility
 from jobfinder.normalize import normalize_job
+from jobfinder.profiles import load_profile_search_queries
 
 
 MAYBE_STATUSES = {"maybe", "maybe_degree_warning", "maybe_citizenship_warning"}
@@ -25,16 +31,21 @@ def collect_serpapi_google_jobs_to_db(
     api_key: str,
     config: dict,
     session: Session,
+    profile_id: str | None = None,
 ) -> dict[str, Any]:
     search_config = config.get("search", {})
+    queries = list(search_config.get("queries") or [])
+    if profile_id is not None:
+        queries = _profile_queries(profile_id, "google_jobs")
+
     collector = SerpAPIGoogleJobsCollector(
         api_key=api_key,
-        queries=list(search_config.get("queries") or []),
+        queries=queries,
         country=str(search_config.get("country") or "US"),
         location=_optional_string(search_config.get("location")),
         limit_per_query=int(search_config.get("limit_per_query") or 20),
     )
-    raw_jobs = collector.collect()
+    raw_jobs = _with_profile_context(collector.collect(), profile_id)
     summary = process_raw_jobs_to_db(raw_jobs, session)
     summary["errors"].extend(collector.errors)
     return summary
@@ -44,15 +55,20 @@ def collect_serpapi_linkedin_public_to_db(
     api_key: str,
     config: dict,
     session: Session,
+    profile_id: str | None = None,
 ) -> dict[str, Any]:
     search_config = config.get("linkedin_public_search", {})
+    queries = list(search_config.get("queries") or [])
+    if profile_id is not None:
+        queries = _profile_queries(profile_id, "linkedin_public")
+
     collector = SerpAPIWebSearchCollector(
         api_key=api_key,
-        queries=list(search_config.get("queries") or []),
+        queries=queries,
         country=str(search_config.get("country") or "US"),
         limit_per_query=int(search_config.get("limit_per_query") or 10),
     )
-    raw_jobs = collector.collect()
+    raw_jobs = _with_profile_context(collector.collect(), profile_id)
     summary = process_raw_jobs_to_db(raw_jobs, session)
     summary["errors"].extend(collector.errors)
     return summary
@@ -73,13 +89,17 @@ def process_raw_jobs_to_db(raw_jobs: list[dict], session: Session) -> dict[str, 
 
     for index, raw_job in enumerate(raw_jobs, start=1):
         try:
+            profile_id = _optional_string(raw_job.get("profile_id"))
+            source = str(raw_job.get("source") or "handshake_csv")
+            source_query = _optional_string(raw_job.get("source_query"))
             with session.begin_nested():
                 insert_raw_job(
                     raw_payload=raw_job,
-                    source=str(raw_job.get("source") or "handshake_csv"),
-                    source_query=_optional_string(raw_job.get("source_query")),
+                    source=source,
+                    source_query=source_query,
                     url=_optional_string(raw_job.get("url")),
                     session=session,
+                    profile_id=profile_id,
                 )
             summary["total_raw_inserted"] += 1
         except Exception as error:
@@ -94,6 +114,14 @@ def process_raw_jobs_to_db(raw_jobs: list[dict], session: Session) -> dict[str, 
 
                 eligibility = evaluate_job_eligibility(normalized_job)
                 update_job_eligibility(job_id, eligibility, session)
+                if profile_id is not None:
+                    upsert_job_profile_source(
+                        job_id=job_id,
+                        profile_id=profile_id,
+                        source=source,
+                        source_query=source_query,
+                        session=session,
+                    )
 
             summary["total_normalized"] += 1
             if is_new:
@@ -114,6 +142,29 @@ def _count_eligibility(summary: dict[str, Any], status: str) -> None:
         summary["total_maybe"] += 1
     elif status.startswith("skip_"):
         summary["total_skipped"] += 1
+
+
+def _profile_queries(profile_id: str, query_group: str) -> list[str]:
+    profile_queries = load_profile_search_queries(profile_id)
+    queries = profile_queries.get("queries", {}).get(query_group, [])
+    if not isinstance(queries, list):
+        raise ValueError(f"Profile {profile_id} search query group must be a list: {query_group}")
+    return [str(query) for query in queries]
+
+
+def _with_profile_context(raw_jobs: list[dict], profile_id: str | None) -> list[dict]:
+    if profile_id is None:
+        return raw_jobs
+
+    profiled_jobs: list[dict] = []
+    for raw_job in raw_jobs:
+        profiled_job = dict(raw_job)
+        profiled_job["profile_id"] = profile_id
+        source_query = _optional_string(profiled_job.get("source_query"))
+        if source_query is not None and not source_query.startswith(f"[profile:{profile_id}]"):
+            profiled_job["source_query"] = f"[profile:{profile_id}] {source_query}"
+        profiled_jobs.append(profiled_job)
+    return profiled_jobs
 
 
 def _optional_string(value: object) -> str | None:

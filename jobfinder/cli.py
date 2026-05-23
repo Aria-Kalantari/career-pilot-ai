@@ -15,12 +15,14 @@ from jobfinder.pipeline import (
     collect_serpapi_google_jobs_to_db,
     collect_serpapi_linkedin_public_to_db,
 )
+from jobfinder.profiles import list_profile_ids
 
 
 app = typer.Typer(help="Fall Internship Finder command line interface.")
 db_app = typer.Typer(help="Database commands.")
 collect_app = typer.Typer(help="Collection commands.")
 export_app = typer.Typer(help="Export commands.")
+profiles_app = typer.Typer(help="Profile commands.")
 
 
 @db_app.command("init")
@@ -51,29 +53,97 @@ def collect_handshake_csv(
 
 
 @collect_app.command("serpapi-google-jobs")
-def collect_serpapi_google_jobs() -> None:
+def collect_serpapi_google_jobs(
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help="Use search queries from profile/<profile_id>/search_queries.yaml.",
+    ),
+    all_profiles: bool = typer.Option(
+        False,
+        "--all-profiles",
+        help="Run once for every valid profile folder.",
+    ),
+) -> None:
     """Collect public job postings from SerpAPI Google Jobs."""
+    profile_ids = _profile_ids_for_collection(profile, all_profiles)
     api_key = _load_serpapi_api_key()
     config = load_sources_config()
 
     init_database()
     with get_session() as session:
-        summary = collect_serpapi_google_jobs_to_db(api_key, config, session)
+        if profile_ids is None:
+            summary = collect_serpapi_google_jobs_to_db(api_key, config, session)
+        else:
+            summaries = {
+                profile_id: collect_serpapi_google_jobs_to_db(
+                    api_key,
+                    config,
+                    session,
+                    profile_id=profile_id,
+                )
+                for profile_id in profile_ids
+            }
 
-    _print_collection_summary("SerpAPI Google Jobs collection complete.", summary)
+    if profile_ids is None:
+        _print_collection_summary("SerpAPI Google Jobs collection complete.", summary)
+    elif all_profiles:
+        _print_profile_collection_summaries(
+            "SerpAPI Google Jobs collection complete for all profiles.",
+            summaries,
+        )
+    else:
+        _print_collection_summary(
+            f"SerpAPI Google Jobs collection complete for profile: {profile_ids[0]}",
+            summaries[profile_ids[0]],
+        )
 
 
 @collect_app.command("serpapi-linkedin-public")
-def collect_serpapi_linkedin_public() -> None:
+def collect_serpapi_linkedin_public(
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help="Use search queries from profile/<profile_id>/search_queries.yaml.",
+    ),
+    all_profiles: bool = typer.Option(
+        False,
+        "--all-profiles",
+        help="Run once for every valid profile folder.",
+    ),
+) -> None:
     """Collect public LinkedIn job URLs from SerpAPI Google Search results."""
+    profile_ids = _profile_ids_for_collection(profile, all_profiles)
     api_key = _load_serpapi_api_key()
     config = load_sources_config()
 
     init_database()
     with get_session() as session:
-        summary = collect_serpapi_linkedin_public_to_db(api_key, config, session)
+        if profile_ids is None:
+            summary = collect_serpapi_linkedin_public_to_db(api_key, config, session)
+        else:
+            summaries = {
+                profile_id: collect_serpapi_linkedin_public_to_db(
+                    api_key,
+                    config,
+                    session,
+                    profile_id=profile_id,
+                )
+                for profile_id in profile_ids
+            }
 
-    _print_collection_summary("SerpAPI LinkedIn public search collection complete.", summary)
+    if profile_ids is None:
+        _print_collection_summary("SerpAPI LinkedIn public search collection complete.", summary)
+    elif all_profiles:
+        _print_profile_collection_summaries(
+            "SerpAPI LinkedIn public search collection complete for all profiles.",
+            summaries,
+        )
+    else:
+        _print_collection_summary(
+            f"SerpAPI LinkedIn public search collection complete for profile: {profile_ids[0]}",
+            summaries[profile_ids[0]],
+        )
 
 
 app.add_typer(collect_app, name="collect")
@@ -144,6 +214,18 @@ def export_top_jobs(
 app.add_typer(export_app, name="export")
 
 
+@profiles_app.command("list")
+def list_profiles() -> None:
+    """List available profile IDs."""
+    profile_ids = list_profile_ids()
+    typer.echo("Available profiles:")
+    for profile_id in profile_ids:
+        typer.echo(f"- {profile_id}")
+
+
+app.add_typer(profiles_app, name="profiles")
+
+
 def main() -> None:
     app()
 
@@ -159,6 +241,10 @@ def _load_serpapi_api_key() -> str:
 
 def _print_collection_summary(title: str, summary: dict) -> None:
     typer.echo(title)
+    _print_summary_counts(summary)
+
+
+def _print_summary_counts(summary: dict) -> None:
     typer.echo(f"Raw jobs found: {summary['total_raw_found']}")
     typer.echo(f"Raw jobs inserted: {summary['total_raw_inserted']}")
     typer.echo(f"Normalized: {summary['total_normalized']}")
@@ -170,6 +256,24 @@ def _print_collection_summary(title: str, summary: dict) -> None:
     typer.echo(f"Errors: {len(summary['errors'])}")
     for error in summary["errors"]:
         typer.echo(f"- {error}")
+
+
+def _print_profile_collection_summaries(title: str, summaries: dict[str, dict]) -> None:
+    typer.echo(title)
+    for profile_id, summary in summaries.items():
+        typer.echo("")
+        typer.echo(f"Profile: {profile_id}")
+        _print_summary_counts(summary)
+
+
+def _profile_ids_for_collection(profile: str | None, all_profiles: bool) -> list[str] | None:
+    if profile and all_profiles:
+        raise typer.BadParameter("Use either --profile or --all-profiles, not both.")
+    if profile:
+        return [profile]
+    if all_profiles:
+        return list_profile_ids()
+    return None
 
 
 if __name__ == "__main__":

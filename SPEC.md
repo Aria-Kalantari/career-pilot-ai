@@ -99,6 +99,60 @@ Google Sheets + n8n + notifications
 
 ---
 
+## Multi-Profile / Multi-Resume Architecture
+
+The system should support multiple candidate profiles/resumes, such as:
+
+- `data_analyst`
+- `data_science`
+- `ml_ai_eval`
+
+Each profile may have its own folder:
+
+```text
+profile/<profile_id>/
+  candidate_profile.md
+  resume_data.json
+  search_queries.yaml
+```
+
+Intended future flow:
+
+```text
+resume/profile
+  ↓
+profile-specific search queries
+  ↓
+collect jobs
+  ↓
+dedupe jobs globally
+  ↓
+rank each job against each profile
+  ↓
+send top X jobs per profile every morning
+```
+
+Important design rule:
+
+Jobs should be stored globally only once, but profile-specific discovery and ranking metadata should be tracked separately.
+
+Future profile/job matching table idea:
+
+```text
+job_profile_matches:
+  id
+  job_id
+  profile_id
+  discovered_by_profile
+  fit_score
+  recommendation
+  rank_reason
+  created_at
+  updated_at
+```
+
+OpenAI query planning will be added later. OpenAI ranking will be added later. Daily automation will be added later. In this phase, profile search queries are manually written in YAML.
+
 ## 2. Safety / Compliance Boundaries
 
 Do **not** build:

@@ -64,6 +64,7 @@ class RawJob(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    profile_id: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(Text, nullable=False)
     source_query: Mapped[str | None] = mapped_column(Text)
     raw_payload_json: Mapped[str] = mapped_column(Text, nullable=False)
@@ -187,6 +188,22 @@ class JobSource(Base):
     last_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class JobProfileSource(Base):
+    __tablename__ = "job_profile_sources"
+    __table_args__ = (
+        Index("idx_job_profile_sources_job_id", "job_id"),
+        Index("idx_job_profile_sources_profile_id", "profile_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), nullable=False)
+    profile_id: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    source_query: Mapped[str | None] = mapped_column(Text)
+    first_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
+    last_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class AIRanking(Base):
@@ -322,10 +339,12 @@ def insert_raw_job(
     url: str | None,
     session: Session,
     run_id: int | None = None,
+    profile_id: str | None = None,
 ) -> int:
     now = _utc_now()
     raw_job = RawJob(
         run_id=run_id,
+        profile_id=profile_id,
         source=source,
         source_query=source_query,
         raw_payload_json=json.dumps(raw_payload, ensure_ascii=False, sort_keys=True, default=str),
@@ -337,6 +356,41 @@ def insert_raw_job(
     session.add(raw_job)
     session.flush()
     return raw_job.id
+
+
+def upsert_job_profile_source(
+    job_id: int,
+    profile_id: str,
+    source: str,
+    source_query: str | None,
+    session: Session,
+) -> None:
+    now = _utc_now()
+    existing_source = session.scalar(
+        select(JobProfileSource).where(
+            JobProfileSource.job_id == job_id,
+            JobProfileSource.profile_id == profile_id,
+            JobProfileSource.source == source,
+            JobProfileSource.source_query == source_query,
+        )
+    )
+
+    if existing_source is not None:
+        existing_source.last_seen_at = now
+        session.flush()
+        return
+
+    session.add(
+        JobProfileSource(
+            job_id=job_id,
+            profile_id=profile_id,
+            source=source,
+            source_query=source_query,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    session.flush()
 
 
 def update_job_eligibility(
