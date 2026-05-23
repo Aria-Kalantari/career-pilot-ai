@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import (
     Float,
@@ -245,6 +248,7 @@ engine = make_engine()
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, future=True)
 
 
+@contextmanager
 def get_session() -> Generator[Session, None, None]:
     session = SessionLocal()
     try:
@@ -309,6 +313,30 @@ def insert_job_if_new(job: JobNormalized, session: Session) -> tuple[int, bool]:
     _upsert_job_source(new_job.id, job, session, now)
     session.flush()
     return new_job.id, True
+
+
+def insert_raw_job(
+    raw_payload: dict[str, Any],
+    source: str,
+    source_query: str | None,
+    url: str | None,
+    session: Session,
+    run_id: int | None = None,
+) -> int:
+    now = _utc_now()
+    raw_job = RawJob(
+        run_id=run_id,
+        source=source,
+        source_query=source_query,
+        raw_payload_json=json.dumps(raw_payload, ensure_ascii=False, sort_keys=True, default=str),
+        url=url,
+        date_collected=now,
+        normalization_status="pending",
+        created_at=now,
+    )
+    session.add(raw_job)
+    session.flush()
+    return raw_job.id
 
 
 def update_job_eligibility(
