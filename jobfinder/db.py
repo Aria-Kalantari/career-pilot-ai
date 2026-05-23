@@ -1,8 +1,24 @@
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
+from collections.abc import Generator
+from datetime import datetime, timezone
 from pathlib import Path
+
+from sqlalchemy import (
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Text,
+    create_engine,
+    event,
+    select,
+    text,
+)
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from jobfinder.models import JobNormalized
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -12,145 +28,184 @@ OUTPUTS_DIR = PROJECT_ROOT / "outputs"
 DEFAULT_DB_PATH = DATA_DIR / "jobs.db"
 
 
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS runs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    started_at TEXT NOT NULL,
-    finished_at TEXT,
-    total_raw_found INTEGER DEFAULT 0,
-    total_new_inserted INTEGER DEFAULT 0,
-    total_eligible INTEGER DEFAULT 0,
-    total_ranked INTEGER DEFAULT 0,
-    total_cover_letters INTEGER DEFAULT 0,
-    status TEXT,
-    error_message TEXT
-);
+class Base(DeclarativeBase):
+    pass
 
-CREATE TABLE IF NOT EXISTS raw_jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id INTEGER,
-    source TEXT NOT NULL,
-    source_query TEXT,
-    raw_payload_json TEXT NOT NULL,
-    url TEXT,
-    date_collected TEXT NOT NULL,
-    normalization_status TEXT DEFAULT 'pending',
-    normalization_error TEXT,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY(run_id) REFERENCES runs(id)
-);
 
-CREATE TABLE IF NOT EXISTS jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+class Run(Base):
+    __tablename__ = "runs"
 
-    title TEXT NOT NULL,
-    company TEXT,
-    location TEXT,
-    url TEXT NOT NULL,
-    canonical_url TEXT NOT NULL UNIQUE,
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    started_at: Mapped[str] = mapped_column(Text, nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(Text)
+    total_raw_found: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    total_new_inserted: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    total_eligible: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    total_ranked: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    total_cover_letters: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    status: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(Text)
 
-    source TEXT NOT NULL,
-    source_query TEXT,
-    description TEXT,
-    date_posted TEXT,
-    date_found TEXT NOT NULL,
-    first_seen_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL,
 
-    title_norm TEXT NOT NULL,
-    company_norm TEXT,
-    location_norm TEXT,
-    dedupe_hash TEXT NOT NULL,
+class RawJob(Base):
+    __tablename__ = "raw_jobs"
 
-    status TEXT DEFAULT 'new',
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    source_query: Mapped[str | None] = mapped_column(Text)
+    raw_payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str | None] = mapped_column(Text)
+    date_collected: Mapped[str] = mapped_column(Text, nullable=False)
+    normalization_status: Mapped[str | None] = mapped_column(
+        Text,
+        default="pending",
+        server_default=text("'pending'"),
+    )
+    normalization_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
-    eligibility_status TEXT,
-    eligibility_reason TEXT,
 
-    degree_filter_status TEXT,
-    degree_filter_reason TEXT,
+class Job(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        Index("idx_jobs_dedupe_hash", "dedupe_hash"),
+        Index("idx_jobs_status", "status"),
+        Index("idx_jobs_fit_score", "fit_score"),
+        Index("idx_jobs_eligibility_status", "eligibility_status"),
+        Index("idx_jobs_degree_filter_status", "degree_filter_status"),
+        Index("idx_jobs_location_advantage", "location_advantage"),
+    )
 
-    work_authorization_match INTEGER DEFAULT 0,
-    work_authorization_reason TEXT,
-    availability_match INTEGER DEFAULT 0,
-    availability_reason TEXT,
-    citizenship_clearance_warning TEXT,
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
 
-    base_fit_score REAL,
-    fit_score REAL,
-    apply_recommendation TEXT,
-    priority TEXT,
-    fit_reason TEXT,
-    matched_skills TEXT,
-    missing_requirements TEXT,
-    resume_keywords_to_emphasize TEXT,
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    company: Mapped[str | None] = mapped_column(Text)
+    location: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    canonical_url: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
 
-    location_advantage INTEGER DEFAULT 0,
-    location_reason TEXT,
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    source_query: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    date_posted: Mapped[str | None] = mapped_column(Text)
+    date_found: Mapped[str] = mapped_column(Text, nullable=False)
+    first_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
+    last_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
 
-    deep_technical_match INTEGER DEFAULT 0,
-    deep_technical_match_reason TEXT,
+    title_norm: Mapped[str] = mapped_column(Text, nullable=False)
+    company_norm: Mapped[str | None] = mapped_column(Text)
+    location_norm: Mapped[str | None] = mapped_column(Text)
+    dedupe_hash: Mapped[str] = mapped_column(Text, nullable=False)
 
-    cover_letter_angle TEXT,
-    cover_letter_tex_path TEXT,
-    cover_letter_pdf_path TEXT,
+    status: Mapped[str | None] = mapped_column(
+        Text,
+        default="new",
+        server_default=text("'new'"),
+    )
 
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
+    eligibility_status: Mapped[str | None] = mapped_column(Text)
+    eligibility_reason: Mapped[str | None] = mapped_column(Text)
 
-CREATE INDEX IF NOT EXISTS idx_jobs_dedupe_hash ON jobs(dedupe_hash);
-CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
-CREATE INDEX IF NOT EXISTS idx_jobs_fit_score ON jobs(fit_score);
-CREATE INDEX IF NOT EXISTS idx_jobs_eligibility_status ON jobs(eligibility_status);
-CREATE INDEX IF NOT EXISTS idx_jobs_degree_filter_status ON jobs(degree_filter_status);
-CREATE INDEX IF NOT EXISTS idx_jobs_location_advantage ON jobs(location_advantage);
+    degree_filter_status: Mapped[str | None] = mapped_column(Text)
+    degree_filter_reason: Mapped[str | None] = mapped_column(Text)
 
-CREATE TABLE IF NOT EXISTS job_sources (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id INTEGER NOT NULL,
-    source TEXT NOT NULL,
-    source_query TEXT,
-    url TEXT NOT NULL,
-    canonical_url TEXT,
-    first_seen_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    FOREIGN KEY(job_id) REFERENCES jobs(id)
-);
+    work_authorization_match: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    work_authorization_reason: Mapped[str | None] = mapped_column(Text)
+    availability_match: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    availability_reason: Mapped[str | None] = mapped_column(Text)
+    citizenship_clearance_warning: Mapped[str | None] = mapped_column(Text)
 
-CREATE INDEX IF NOT EXISTS idx_job_sources_job_id ON job_sources(job_id);
-CREATE INDEX IF NOT EXISTS idx_job_sources_canonical_url ON job_sources(canonical_url);
+    base_fit_score: Mapped[float | None] = mapped_column(Float)
+    fit_score: Mapped[float | None] = mapped_column(Float)
+    apply_recommendation: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[str | None] = mapped_column(Text)
+    fit_reason: Mapped[str | None] = mapped_column(Text)
+    matched_skills: Mapped[str | None] = mapped_column(Text)
+    missing_requirements: Mapped[str | None] = mapped_column(Text)
+    resume_keywords_to_emphasize: Mapped[str | None] = mapped_column(Text)
 
-CREATE TABLE IF NOT EXISTS ai_rankings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id INTEGER NOT NULL,
-    description_hash TEXT NOT NULL,
-    model TEXT NOT NULL,
-    response_json TEXT NOT NULL,
-    base_fit_score REAL,
-    final_fit_score REAL,
-    apply_recommendation TEXT,
-    priority TEXT,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY(job_id) REFERENCES jobs(id)
-);
+    location_advantage: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    location_reason: Mapped[str | None] = mapped_column(Text)
 
-CREATE INDEX IF NOT EXISTS idx_ai_rankings_job_desc_model
-ON ai_rankings(job_id, description_hash, model);
+    deep_technical_match: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    deep_technical_match_reason: Mapped[str | None] = mapped_column(Text)
 
-CREATE TABLE IF NOT EXISTS job_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id INTEGER,
-    run_id INTEGER,
-    event_type TEXT NOT NULL,
-    event_message TEXT,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY(job_id) REFERENCES jobs(id),
-    FOREIGN KEY(run_id) REFERENCES runs(id)
-);
-"""
+    cover_letter_angle: Mapped[str | None] = mapped_column(Text)
+    cover_letter_tex_path: Mapped[str | None] = mapped_column(Text)
+    cover_letter_pdf_path: Mapped[str | None] = mapped_column(Text)
+
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class JobSource(Base):
+    __tablename__ = "job_sources"
+    __table_args__ = (
+        Index("idx_job_sources_job_id", "job_id"),
+        Index("idx_job_sources_canonical_url", "canonical_url"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    source_query: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    canonical_url: Mapped[str | None] = mapped_column(Text)
+    first_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
+    last_seen_at: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AIRanking(Base):
+    __tablename__ = "ai_rankings"
+    __table_args__ = (
+        Index(
+            "idx_ai_rankings_job_desc_model",
+            "job_id",
+            "description_hash",
+            "model",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), nullable=False)
+    description_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    response_json: Mapped[str] = mapped_column(Text, nullable=False)
+    base_fit_score: Mapped[float | None] = mapped_column(Float)
+    final_fit_score: Mapped[float | None] = mapped_column(Float)
+    apply_recommendation: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class JobEvent(Base):
+    __tablename__ = "job_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    event_type: Mapped[str] = mapped_column(Text, nullable=False)
+    event_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 def ensure_runtime_directories(db_path: Path = DEFAULT_DB_PATH) -> None:
@@ -160,23 +215,132 @@ def ensure_runtime_directories(db_path: Path = DEFAULT_DB_PATH) -> None:
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
-    """Return a SQLite connection with foreign-key enforcement enabled."""
-    path = db_path or DEFAULT_DB_PATH
+def make_engine(db_path: Path | None = None) -> Engine:
+    path = (db_path or DEFAULT_DB_PATH).resolve()
     ensure_runtime_directories(path)
-    connection = sqlite3.connect(path)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON;")
-    return connection
+    engine = create_engine(f"sqlite:///{path.as_posix()}", future=True)
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    return engine
+
+
+engine = make_engine()
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+
+
+def get_session() -> Generator[Session, None, None]:
+    session = SessionLocal()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 def init_database(db_path: Path | None = None) -> Path:
     """Initialize the SQLite schema without deleting existing data."""
     path = (db_path or DEFAULT_DB_PATH).resolve()
-    ensure_runtime_directories(path)
-
-    with closing(get_connection(path)) as connection:
-        connection.executescript(SCHEMA_SQL)
-        connection.commit()
-
+    database_engine = make_engine(path)
+    Base.metadata.create_all(database_engine)
+    database_engine.dispose()
     return path
+
+
+def insert_job_if_new(job: JobNormalized, session: Session) -> tuple[int, bool]:
+    existing_job = session.scalar(select(Job).where(Job.canonical_url == job.canonical_url))
+
+    if existing_job is None:
+        existing_job = session.scalar(select(Job).where(Job.dedupe_hash == job.dedupe_hash))
+
+    if existing_job is not None:
+        now = _utc_now()
+        existing_job.last_seen_at = _format_datetime(job.date_found)
+        existing_job.updated_at = now
+        _upsert_job_source(existing_job.id, job, session, now)
+        session.flush()
+        return existing_job.id, False
+
+    now = _utc_now()
+    seen_at = _format_datetime(job.date_found)
+    new_job = Job(
+        title=job.title,
+        company=job.company,
+        location=job.location,
+        url=job.url,
+        canonical_url=job.canonical_url,
+        source=job.source,
+        source_query=job.source_query,
+        description=job.description,
+        date_posted=job.date_posted,
+        date_found=seen_at,
+        first_seen_at=seen_at,
+        last_seen_at=seen_at,
+        title_norm=job.title_norm,
+        company_norm=job.company_norm,
+        location_norm=job.location_norm,
+        dedupe_hash=job.dedupe_hash,
+        status="new",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(new_job)
+    session.flush()
+
+    _upsert_job_source(new_job.id, job, session, now)
+    session.flush()
+    return new_job.id, True
+
+
+def _upsert_job_source(
+    job_id: int,
+    job: JobNormalized,
+    session: Session,
+    now: str,
+) -> None:
+    seen_at = _format_datetime(job.date_found)
+    existing_source = session.scalar(
+        select(JobSource).where(
+            JobSource.job_id == job_id,
+            JobSource.source == job.source,
+            JobSource.canonical_url == job.canonical_url,
+        )
+    )
+
+    if existing_source is not None:
+        existing_source.source_query = job.source_query
+        existing_source.url = job.url
+        existing_source.last_seen_at = seen_at
+        existing_source.updated_at = now
+        return
+
+    session.add(
+        JobSource(
+            job_id=job_id,
+            source=job.source,
+            source_query=job.source_query,
+            url=job.url,
+            canonical_url=job.canonical_url,
+            first_seen_at=seen_at,
+            last_seen_at=seen_at,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+
+def _format_datetime(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
