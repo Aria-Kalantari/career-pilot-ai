@@ -32,3 +32,5 @@ data/handshake_exports/*
 
 outputs/*
 !outputs/.gitkeep
+
+.tmp/
