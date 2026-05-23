@@ -4,7 +4,7 @@
 
 Fall Internship Finder is a Python-based job-finding system for Fall 2026 / September-December internships and co-ops. The long-term goal is to discover relevant roles, store them locally, avoid duplicates, classify eligibility, and eventually support ranking and application-prep workflows.
 
-Phase 1 currently supports local Handshake CSV ingestion only. It reads CSV files that you manually export or save, stores jobs in SQLite, deduplicates them, classifies eligibility, and exports local review files.
+Phase 1 supports local Handshake CSV ingestion. Phase 2 begins public SerpAPI-based discovery through Google Jobs and Google Search results.
 
 ## Current Phase 1 Features
 
@@ -96,6 +96,29 @@ You can also ingest from another folder:
 
 ```powershell
 python -m jobfinder collect handshake-csv --directory path\to\csvs
+```
+
+## Phase 2: SerpAPI Public Discovery
+
+SerpAPI collectors require a local `.env` file with:
+
+```text
+SERPAPI_API_KEY=your_key_here
+```
+
+The collectors use public search APIs only. The LinkedIn public-search collector does not log into LinkedIn, does not scrape LinkedIn pages, does not automate Easy Apply, and only stores public URLs and snippets returned by Google Search results.
+
+Default queries live in:
+
+```text
+config/sources.yaml
+```
+
+Run:
+
+```powershell
+python -m jobfinder collect serpapi-google-jobs
+python -m jobfinder collect serpapi-linkedin-public
 ```
 
 ## Export Results

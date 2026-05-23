@@ -1,0 +1,29 @@
+search:
+  country: "US"
+  location: "United States"
+  limit_per_query: 20
+  queries:
+    - '"Fall 2026" "Data Analyst Intern"'
+    - '"Fall 2026" "Data Analytics Intern"'
+    - '"Data Analytics Co-op" "Fall 2026"'
+    - '"September" "December" "Data Analyst Intern"'
+    - '"Business Intelligence Intern" "Fall 2026"'
+    - '"FP&A Intern" "Fall 2026"'
+    - '"Machine Learning Intern" "Fall 2026"'
+    - '"AI Evaluation" "Intern" "Fall 2026"'
+    - '"Coding Benchmark" "Intern"'
+    - '"Model Evaluation" "Intern"'
+
+linkedin_public_search:
+  country: "US"
+  limit_per_query: 10
+  queries:
+    - 'site:linkedin.com/jobs "Fall 2026" "Data Analyst Intern"'
+    - 'site:linkedin.com/jobs "Data Analytics Intern" "September" "December"'
+    - 'site:linkedin.com/jobs "Business Intelligence Intern" "Fall 2026"'
+    - 'site:linkedin.com/jobs "Analytics Co-op" "Fall 2026"'
+    - 'site:linkedin.com/jobs "Machine Learning Intern" "Fall 2026"'
+    - 'site:linkedin.com/jobs "AI Evaluation" "Intern"'
+
+manual:
+  handshake_exports_dir: "data/handshake_exports"

@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import typer
+from dotenv import load_dotenv
 
+from jobfinder.config import load_sources_config
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR, get_session, init_database
 from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
 from jobfinder.exporters.markdown_exporter import DEFAULT_MARKDOWN_STATUSES
-from jobfinder.pipeline import collect_handshake_csv_to_db
+from jobfinder.pipeline import (
+    collect_handshake_csv_to_db,
+    collect_serpapi_google_jobs_to_db,
+    collect_serpapi_linkedin_public_to_db,
+)
 
 
 app = typer.Typer(help="Fall Internship Finder command line interface.")
@@ -40,18 +47,33 @@ def collect_handshake_csv(
     with get_session() as session:
         summary = collect_handshake_csv_to_db(directory, session)
 
-    typer.echo("Handshake CSV collection complete.")
-    typer.echo(f"Raw jobs found: {summary['total_raw_found']}")
-    typer.echo(f"Raw jobs inserted: {summary['total_raw_inserted']}")
-    typer.echo(f"Normalized: {summary['total_normalized']}")
-    typer.echo(f"New jobs inserted: {summary['total_new_inserted']}")
-    typer.echo(f"Duplicates ignored: {summary['total_duplicates']}")
-    typer.echo(f"Eligible: {summary['total_eligible']}")
-    typer.echo(f"Maybe: {summary['total_maybe']}")
-    typer.echo(f"Skipped: {summary['total_skipped']}")
-    typer.echo(f"Errors: {len(summary['errors'])}")
-    for error in summary["errors"]:
-        typer.echo(f"- {error}")
+    _print_collection_summary("Handshake CSV collection complete.", summary)
+
+
+@collect_app.command("serpapi-google-jobs")
+def collect_serpapi_google_jobs() -> None:
+    """Collect public job postings from SerpAPI Google Jobs."""
+    api_key = _load_serpapi_api_key()
+    config = load_sources_config()
+
+    init_database()
+    with get_session() as session:
+        summary = collect_serpapi_google_jobs_to_db(api_key, config, session)
+
+    _print_collection_summary("SerpAPI Google Jobs collection complete.", summary)
+
+
+@collect_app.command("serpapi-linkedin-public")
+def collect_serpapi_linkedin_public() -> None:
+    """Collect public LinkedIn job URLs from SerpAPI Google Search results."""
+    api_key = _load_serpapi_api_key()
+    config = load_sources_config()
+
+    init_database()
+    with get_session() as session:
+        summary = collect_serpapi_linkedin_public_to_db(api_key, config, session)
+
+    _print_collection_summary("SerpAPI LinkedIn public search collection complete.", summary)
 
 
 app.add_typer(collect_app, name="collect")
@@ -124,6 +146,30 @@ app.add_typer(export_app, name="export")
 
 def main() -> None:
     app()
+
+
+def _load_serpapi_api_key() -> str:
+    load_dotenv()
+    api_key = os.getenv("SERPAPI_API_KEY", "").strip()
+    if not api_key:
+        typer.echo("SERPAPI_API_KEY must be set in your environment or .env file.")
+        raise typer.Exit(code=1)
+    return api_key
+
+
+def _print_collection_summary(title: str, summary: dict) -> None:
+    typer.echo(title)
+    typer.echo(f"Raw jobs found: {summary['total_raw_found']}")
+    typer.echo(f"Raw jobs inserted: {summary['total_raw_inserted']}")
+    typer.echo(f"Normalized: {summary['total_normalized']}")
+    typer.echo(f"New jobs inserted: {summary['total_new_inserted']}")
+    typer.echo(f"Duplicates ignored: {summary['total_duplicates']}")
+    typer.echo(f"Eligible: {summary['total_eligible']}")
+    typer.echo(f"Maybe: {summary['total_maybe']}")
+    typer.echo(f"Skipped: {summary['total_skipped']}")
+    typer.echo(f"Errors: {len(summary['errors'])}")
+    for error in summary["errors"]:
+        typer.echo(f"- {error}")
 
 
 if __name__ == "__main__":
