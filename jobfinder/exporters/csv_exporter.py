@@ -230,6 +230,8 @@ def _match_field_value(
     }:
         json_field = f"{field_name}_json"
         return _json_list_as_text(getattr(match, json_field, None))
+    if field_name in {"cover_letter_tex_path", "cover_letter_pdf_path"}:
+        return _existing_path_text(getattr(match, field_name, None))
 
     if hasattr(match, field_name):
         return _string_or_empty(getattr(match, field_name))
@@ -252,6 +254,12 @@ def _string_or_empty(value: object) -> str:
     if value is None:
         return ""
     return str(value)
+
+
+def _existing_path_text(value: str | None) -> str:
+    if not value:
+        return ""
+    return value if Path(value).is_file() else ""
 
 
 def _timestamp(value: str | None) -> float:

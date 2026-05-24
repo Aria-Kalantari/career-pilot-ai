@@ -28,7 +28,7 @@ from jobfinder.pipeline import (
     collect_serpapi_google_jobs_to_db,
     collect_serpapi_linkedin_public_to_db,
 )
-from jobfinder.pdf_compiler import LatexCompilerNotFoundError
+from jobfinder.pdf_compiler import LOCKED_PDF_MESSAGE, LatexCompilerNotFoundError
 from jobfinder.profiles import list_profile_ids, load_profile_search_queries
 from jobfinder.query_builder import build_queries_from_search_intent, merge_manual_and_generated_queries
 from jobfinder.ranking_pipeline import rank_jobs_for_all_profiles, rank_jobs_for_profile
@@ -393,7 +393,7 @@ def cover_profile(
     ),
     limit: int = typer.Option(3, "--limit", "-n", help="Maximum cover letters to generate."),
     min_score: float | None = typer.Option(
-        None,
+        6.0,
         "--min-score",
         help="Minimum final fit score to include.",
     ),
@@ -412,6 +412,21 @@ def cover_profile(
         "--include-skips",
         help="Debug only: include skipped recommendations in candidate selection.",
     ),
+    include_low_priority: bool = typer.Option(
+        False,
+        "--include-low-priority",
+        help="Include low-priority maybe recommendations when otherwise eligible.",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Regenerate existing .tex files and clear stale PDF paths.",
+    ),
+    clean_output: bool = typer.Option(
+        False,
+        "--clean-output",
+        help="Remove stale generated cover-letter files for this profile before generating.",
+    ),
 ) -> None:
     """Generate LaTeX .tex cover letters for ranked jobs in one profile."""
     init_database()
@@ -427,7 +442,10 @@ def cover_profile(
             include_maybe=include_maybe,
             include_apply=include_apply,
             include_skips=include_skips,
+            include_low_priority=include_low_priority,
             reasoning_effort=reasoning_effort,
+            force=force,
+            clean_output=clean_output,
         )
 
     _print_cover_letter_summary(f"Cover letters complete for profile: {profile}", summary)
@@ -441,6 +459,41 @@ def cover_all(
         "-n",
         help="Maximum cover letters to generate per profile.",
     ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Regenerate existing .tex files and clear stale PDF paths.",
+    ),
+    min_score: float | None = typer.Option(
+        6.0,
+        "--min-score",
+        help="Minimum final fit score to include.",
+    ),
+    include_maybe: bool = typer.Option(
+        True,
+        "--include-maybe/--no-include-maybe",
+        help="Include maybe recommendations.",
+    ),
+    include_apply: bool = typer.Option(
+        True,
+        "--include-apply/--no-include-apply",
+        help="Include apply recommendations.",
+    ),
+    include_skips: bool = typer.Option(
+        False,
+        "--include-skips",
+        help="Debug only: include skipped recommendations in candidate selection.",
+    ),
+    include_low_priority: bool = typer.Option(
+        False,
+        "--include-low-priority",
+        help="Include low-priority maybe recommendations when otherwise eligible.",
+    ),
+    clean_output: bool = typer.Option(
+        False,
+        "--clean-output",
+        help="Remove stale generated cover-letter files for each profile before generating.",
+    ),
 ) -> None:
     """Generate LaTeX .tex cover letters for ranked jobs in every profile."""
     init_database()
@@ -451,7 +504,14 @@ def cover_all(
             client=client,
             model=model,
             limit_per_profile=limit_per_profile,
+            min_score=min_score,
+            include_maybe=include_maybe,
+            include_apply=include_apply,
+            include_skips=include_skips,
+            include_low_priority=include_low_priority,
             reasoning_effort=reasoning_effort,
+            force=force,
+            clean_output=clean_output,
         )
 
     typer.echo("Cover letters complete for all profiles.")
@@ -459,6 +519,10 @@ def cover_all(
     typer.echo(f"Reasoning effort: {summary.get('reasoning_effort') or 'not sent'}")
     typer.echo(f"Candidates: {summary['total_candidates']}")
     typer.echo(f"Generated: {summary['total_generated']}")
+    typer.echo(f"Regenerated: {summary.get('total_regenerated', 0)}")
+    typer.echo(f"Skipped existing: {summary.get('total_skipped_existing', 0)}")
+    if summary.get("cleanup"):
+        typer.echo(f"Cleaned files: {len(summary['cleanup'].get('files_removed', []))}")
     typer.echo(f"Errors: {summary['total_errors']}")
     for output in summary.get("outputs", []):
         typer.echo(f"- {output}")
@@ -482,6 +546,16 @@ def cover_compile_profile(
         "-n",
         help="Maximum existing .tex cover letters to compile.",
     ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Recompile existing PDFs instead of skipping them.",
+    ),
+    clean_output: bool = typer.Option(
+        False,
+        "--clean-output",
+        help="Remove stale PDFs and LaTeX auxiliary files before compiling.",
+    ),
 ) -> None:
     """Compile existing cover letter .tex files to PDFs for one profile."""
     init_database()
@@ -492,6 +566,8 @@ def cover_compile_profile(
                 session=session,
                 compiler=compiler,
                 limit=limit,
+                force=force,
+                clean_output=clean_output,
             )
     except LatexCompilerNotFoundError as error:
         typer.echo(str(error))
@@ -513,6 +589,16 @@ def cover_compile_all(
         "-n",
         help="Maximum existing .tex cover letters to compile per profile.",
     ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Recompile existing PDFs instead of skipping them.",
+    ),
+    clean_output: bool = typer.Option(
+        False,
+        "--clean-output",
+        help="Remove stale PDFs and LaTeX auxiliary files for each profile before compiling.",
+    ),
 ) -> None:
     """Compile existing cover letter .tex files to PDFs for every profile."""
     init_database()
@@ -522,6 +608,8 @@ def cover_compile_all(
                 session=session,
                 compiler=compiler,
                 limit_per_profile=limit_per_profile,
+                force=force,
+                clean_output=clean_output,
             )
     except LatexCompilerNotFoundError as error:
         typer.echo(str(error))
@@ -531,7 +619,16 @@ def cover_compile_all(
     typer.echo(f"Compiler: {summary['compiler']}")
     typer.echo(f"Candidates: {summary['total_candidates']}")
     typer.echo(f"Compiled: {summary['total_compiled']}")
+    typer.echo(f"Recompiled: {summary.get('total_recompiled', 0)}")
+    typer.echo(f"Skipped existing: {summary.get('total_skipped_existing', 0)}")
+    if summary.get("cleanup"):
+        typer.echo(f"Cleaned files: {len(summary['cleanup'].get('files_removed', []))}")
     typer.echo(f"Errors: {summary['total_errors']}")
+    if _has_locked_pdf_error(summary):
+        typer.echo(
+            "PDF appears to be open or locked. Close Adobe Acrobat/preview pane and rerun "
+            "with --force --clean-output."
+        )
     for output in summary.get("outputs", []):
         typer.echo(f"- {output}")
     for error in summary.get("errors", []):
@@ -752,6 +849,8 @@ def _print_cover_letter_summary(title: str, summary: dict) -> None:
     typer.echo(f"Reasoning effort: {summary.get('reasoning_effort') or 'not sent'}")
     typer.echo(f"Candidates: {summary['total_candidates']}")
     typer.echo(f"Generated: {summary['total_generated']}")
+    typer.echo(f"Regenerated: {summary.get('total_regenerated', 0)}")
+    typer.echo(f"Skipped existing: {summary.get('total_skipped_existing', 0)}")
     typer.echo(f"Errors: {summary['total_errors']}")
     for output in summary.get("outputs", []):
         typer.echo(f"- {output}")
@@ -764,7 +863,14 @@ def _print_pdf_compile_summary(title: str, summary: dict) -> None:
     typer.echo(f"Compiler: {summary['compiler']}")
     typer.echo(f"Candidates: {summary['total_candidates']}")
     typer.echo(f"Compiled: {summary['total_compiled']}")
+    typer.echo(f"Recompiled: {summary.get('total_recompiled', 0)}")
+    typer.echo(f"Skipped existing: {summary.get('total_skipped_existing', 0)}")
     typer.echo(f"Errors: {summary['total_errors']}")
+    if _has_locked_pdf_error(summary):
+        typer.echo(
+            "PDF appears to be open or locked. Close Adobe Acrobat/preview pane and rerun "
+            "with --force --clean-output."
+        )
     for output in summary.get("outputs", []):
         typer.echo(f"- {output}")
     for error in summary.get("errors", []):
@@ -794,6 +900,10 @@ def _print_query_list(queries: object) -> None:
         return
     for query in queries:
         typer.echo(f"- {query}")
+
+
+def _has_locked_pdf_error(summary: dict) -> bool:
+    return any(LOCKED_PDF_MESSAGE in str(error) for error in summary.get("errors", []))
 
 
 def _profile_ids_for_collection(profile: str | None, all_profiles: bool) -> list[str] | None:

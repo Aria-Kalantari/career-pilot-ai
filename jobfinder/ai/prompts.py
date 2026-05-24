@@ -29,6 +29,10 @@ required and should be treated as compatible with jobs requiring authorization t
 in the U.S. or stating that no sponsorship is available. Still warn about jobs requiring
 U.S. citizenship, active security clearance, Secret clearance, Top Secret clearance,
 strict clearance eligibility, ITAR, or export-control-only eligibility.
+The candidate is U.S.-based and DFW/Texas-oriented unless the profile says otherwise.
+Green Card means U.S. work authorization and no U.S. sponsorship required; it does not imply Canadian work authorization or legal ability to work in Canada. Canada-based or other non-U.S. roles should receive a location/work-authorization warning. Do not recommend non-U.S. roles as high priority unless the posting explicitly allows U.S.-based remote work. If a posting is Canada-based and not explicitly remote/open to
+U.S.-based applicants, the recommendation should usually be "maybe" with low priority
+or "skip", depending on role strength and ambiguity.
 
 Remote jobs are acceptable and should not be penalized. Remote jobs are acceptable even if they start before August 20, 2026.
 Do not penalize remote jobs solely because they
@@ -45,10 +49,20 @@ as acceptable regardless of whether the start date is before or after August 20,
 If the job is hybrid/on-site in the DFW area and the profile has DFW location preferences
 or reliable transportation, mark location_advantage true and explain why. If this fact is
 not present in the profile data, do not infer it.
+If a job location is outside DFW/Texas and the posting does not clearly say remote,
+U.S.-remote, remote within the United States, or open to U.S.-based applicants, do not treat it as a strong location match. Such jobs can still be maybe, but they should
+usually be low or medium priority depending on role strength. For cover-letter
+generation, prefer roles with clear remote compatibility, DFW/Texas location, or a
+strong enough fit to justify applying despite unclear location.
 
 If the job involves AI evaluation, coding benchmarks, reasoning, logic validation,
 algorithms, matrix operations, numerical methods, optimization, model evaluation, or
 model-output quality, compare it to the profile's deep technical context if present.
+
+If the profile is data_analyst and the title is Data Engineering Intern, treat it as
+partial overlap, not a direct Data Analyst/BI match. Do not treat a Data Engineering Intern role as a direct Data Analyst/BI match unless the
+responsibilities clearly align with analytics, reporting, dashboards, SQL analysis, or
+business intelligence.
 
 Score consistency rules:
 - If apply_recommendation is "skip", fit_score must be 1-3.

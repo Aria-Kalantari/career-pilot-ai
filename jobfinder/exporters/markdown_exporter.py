@@ -185,8 +185,8 @@ def _format_job(index: int, job: Job, match: JobProfileMatch | None = None) -> l
         _append_field(lines, "Recommendation", match.apply_recommendation)
         _append_field(lines, "Priority", match.priority)
         _append_field(lines, "Why it matches", match.fit_reason)
-        _append_field(lines, "Cover letter TEX", match.cover_letter_tex_path)
-        _append_field(lines, "Cover letter PDF", match.cover_letter_pdf_path)
+        _append_field(lines, "Cover letter TEX", _existing_path_text(match.cover_letter_tex_path))
+        _append_field(lines, "Cover letter PDF", _existing_path_text(match.cover_letter_pdf_path))
         _append_field(lines, "Matched skills", _json_list_as_text(match.matched_skills_json))
         _append_field(
             lines,
@@ -206,6 +206,13 @@ def _append_field(lines: list[str], label: str, value: object) -> None:
     if value is None or value == "":
         return
     lines.append(f"- {label}: {value}")
+
+
+def _existing_path_text(value: str | None) -> str:
+    if not value:
+        return ""
+    path = Path(value)
+    return value if path.is_file() else ""
 
 
 def _json_list_as_text(value: str | None) -> str:

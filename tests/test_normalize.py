@@ -6,6 +6,7 @@ from jobfinder.models import JobNormalized
 from jobfinder.normalize import (
     build_dedupe_hash,
     canonicalize_url,
+    clean_duplicate_company_suffix,
     normalize_job,
     normalize_text,
 )
@@ -73,3 +74,55 @@ def test_normalize_job_creates_valid_normalized_job() -> None:
         job.title_norm,
         job.location_norm,
     )
+
+
+def test_clean_duplicate_company_suffix_removes_dash_suffix() -> None:
+    assert (
+        clean_duplicate_company_suffix("Strategic Finance (FP&A) Intern - Blue Nile", "Blue Nile")
+        == "Strategic Finance (FP&A) Intern"
+    )
+
+
+def test_clean_duplicate_company_suffix_removes_long_company_dash_suffix() -> None:
+    assert (
+        clean_duplicate_company_suffix(
+            "Temporary Analyst - Northeastern University",
+            "Northeastern University",
+        )
+        == "Temporary Analyst"
+    )
+
+
+def test_clean_duplicate_company_suffix_removes_short_company_dash_suffix() -> None:
+    assert (
+        clean_duplicate_company_suffix("Financial Planning & Analysis Intern - Guild", "Guild")
+        == "Financial Planning & Analysis Intern"
+    )
+
+
+def test_clean_duplicate_company_suffix_removes_at_suffix() -> None:
+    assert (
+        clean_duplicate_company_suffix("Strategic Finance (FP&A) Intern at Blue Nile", "Blue Nile")
+        == "Strategic Finance (FP&A) Intern"
+    )
+
+
+def test_clean_duplicate_company_suffix_does_not_remove_unrelated_role_text() -> None:
+    assert (
+        clean_duplicate_company_suffix("Blue Nile Analytics Data Analyst", "Blue Nile")
+        == "Blue Nile Analytics Data Analyst"
+    )
+
+
+def test_normalize_job_removes_duplicate_company_suffix_from_title() -> None:
+    job = normalize_job(
+        {
+            "title": "Strategic Finance (FP&A) Intern - Blue Nile",
+            "company": "Blue Nile",
+            "location": "Remote",
+            "url": "https://example.com/jobs/blue-nile",
+            "source": "test",
+        }
+    )
+
+    assert job.title == "Strategic Finance (FP&A) Intern"

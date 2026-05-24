@@ -90,3 +90,69 @@ def test_ranking_prompt_includes_score_consistency_and_generic_page_guardrails()
     assert "information-session pages" in prompt
     assert "event pages" in prompt
     assert "Generic LinkedIn search/results pages should normally be skip" in prompt
+
+
+def test_ranking_prompt_warns_about_canada_and_non_us_authorization() -> None:
+    prompt = build_ranking_prompt(
+        {
+            "profile_id": "data_analyst",
+            "resume_data": {
+                "work_authorization": (
+                    "Permanent Resident (Green Card) - No U.S. sponsorship required"
+                )
+            },
+        },
+        {
+            "title": "Data Engineering Intern in Canada",
+            "company": "Super.com",
+            "location": "Canada",
+            "url": "https://ca.linkedin.com/jobs/view/data-engineering-intern-at-super-com-4413079131",
+            "description": "Canada-based internship.",
+        },
+    )
+
+    assert "Green Card means U.S. work authorization" in prompt
+    assert "does not imply Canadian work authorization" in prompt
+    assert "Canada-based or other non-U.S. roles" in prompt
+    assert "location/work-authorization warning" in prompt
+    assert "Do not recommend non-U.S. roles as high priority" in prompt
+    assert "U.S.-based remote work" in prompt
+
+
+def test_ranking_prompt_treats_data_engineering_as_partial_overlap_for_data_analyst() -> None:
+    prompt = build_ranking_prompt(
+        {"profile_id": "data_analyst"},
+        {
+            "title": "Data Engineering Intern",
+            "description": "Build data pipelines.",
+        },
+    )
+
+    assert "Data Engineering Intern" in prompt
+    assert "partial overlap" in prompt
+    assert "not a direct Data Analyst/BI match" in prompt
+
+
+def test_ranking_prompt_warns_unknown_non_dfw_locations_need_remote_compatibility() -> None:
+    prompt = build_ranking_prompt(
+        {
+            "profile_id": "data_analyst",
+            "resume_data": {
+                "location_preferences": {
+                    "primary_metro": "Dallas-Fort Worth",
+                    "remote_ok": True,
+                }
+            },
+        },
+        {
+            "title": "Temporary Analyst",
+            "company": "Northeastern University",
+            "location": "Boston, MA",
+            "description": "Temporary analyst role. Work arrangement not listed.",
+        },
+    )
+
+    assert "outside DFW/Texas" in prompt
+    assert "does not clearly say remote" in prompt
+    assert "do not treat it as a strong location match" in prompt
+    assert "clear remote compatibility" in prompt

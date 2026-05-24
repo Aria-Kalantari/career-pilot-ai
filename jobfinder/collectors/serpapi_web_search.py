@@ -8,6 +8,7 @@ import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_none
 
 from jobfinder.collectors.base import BaseCollector
+from jobfinder.normalize import clean_duplicate_company_suffix
 
 
 SERPAPI_SEARCH_URL = "https://serpapi.com/search.json"
@@ -128,19 +129,28 @@ def parse_linkedin_public_job_title(raw_title: str, url: str | None = None) -> d
         company = _clean_string(hiring_match[0])
         role = _clean_linkedin_job_title(hiring_match[1])
         if company and role:
-            return {"company": normalize_company_name(company), "title": role}
+            normalized_company = normalize_company_name(company)
+            return {
+                "company": normalized_company,
+                "title": clean_duplicate_company_suffix(role, normalized_company),
+            }
 
     if " at " in cleaned_title:
         role, company = cleaned_title.rsplit(" at ", 1)
         role = _clean_linkedin_job_title(role)
         company = _clean_string(company)
         if role and company:
-            return {"company": normalize_company_name(company), "title": role}
+            normalized_company = normalize_company_name(company)
+            return {
+                "company": normalized_company,
+                "title": clean_duplicate_company_suffix(role, normalized_company),
+            }
 
     company_from_url = _company_from_linkedin_url_slug(url)
+    title = _clean_linkedin_job_title(cleaned_title)
     return {
         "company": company_from_url or "LinkedIn",
-        "title": _clean_linkedin_job_title(cleaned_title),
+        "title": clean_duplicate_company_suffix(title, company_from_url),
     }
 
 

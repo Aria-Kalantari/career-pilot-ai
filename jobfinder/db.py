@@ -579,10 +579,11 @@ def get_ranked_jobs_for_cover_letters(
     profile_id: str,
     session: Session,
     limit: int = 5,
-    min_score: float | None = None,
+    min_score: float | None = 6.0,
     include_maybe: bool = True,
     include_apply: bool = True,
     include_skips: bool = False,
+    include_low_priority: bool = False,
 ) -> list[tuple[Job, JobProfileMatch]]:
     statement = (
         select(Job, JobProfileMatch)
@@ -602,6 +603,7 @@ def get_ranked_jobs_for_cover_letters(
     filtered_rows: list[tuple[Job, JobProfileMatch]] = []
     for job, match in rows:
         recommendation = (match.apply_recommendation or "").casefold()
+        priority = (match.priority or "").casefold()
         if recommendation not in allowed_recommendations:
             continue
         if recommendation == "skip" and not include_skips:
@@ -610,6 +612,14 @@ def get_ranked_jobs_for_cover_letters(
             match.final_fit_score is None or match.final_fit_score < min_score
         ):
             continue
+        warnings = _json_list_values(match.warnings_json)
+        if recommendation == "maybe":
+            if priority == "low" and not include_low_priority:
+                continue
+            if _has_hard_cover_letter_warning(warnings):
+                continue
+            if _has_weak_maybe_cover_letter_warning(warnings) and not include_low_priority:
+                continue
         filtered_rows.append((job, match))
 
     filtered_rows.sort(key=_cover_letter_sort_key)
@@ -631,7 +641,7 @@ def update_cover_letter_tex_path(
 
 def update_cover_letter_pdf_path(
     match_id: int,
-    pdf_path: str,
+    pdf_path: str | None,
     session: Session,
 ) -> None:
     match = session.get(JobProfileMatch, match_id)
@@ -640,6 +650,10 @@ def update_cover_letter_pdf_path(
     match.cover_letter_pdf_path = pdf_path
     match.updated_at = _utc_now()
     session.flush()
+
+
+def clear_cover_letter_pdf_path(match_id: int, session: Session) -> None:
+    update_cover_letter_pdf_path(match_id, None, session)
 
 
 def _upsert_job_source(
@@ -728,6 +742,52 @@ def _json_list(value: object) -> str:
     if not isinstance(value, list):
         value = []
     return json.dumps([str(item) for item in value], ensure_ascii=False, sort_keys=True)
+
+
+def _json_list_values(value: str | None) -> list[str]:
+    if not value:
+        return []
+    try:
+        loaded = json.loads(value)
+    except json.JSONDecodeError:
+        return [value]
+    if not isinstance(loaded, list):
+        return []
+    return [str(item) for item in loaded]
+
+
+def _has_hard_cover_letter_warning(warnings: list[str]) -> bool:
+    warning_text = " ".join(warnings).casefold()
+    hard_patterns = [
+        "canada",
+        "canadian work authorization",
+        "not canadian work authorization",
+        "non-u.s.",
+        "non-us",
+        "non u.s.",
+        "non us",
+        "location/work-authorization",
+        "location work authorization",
+        "work authorization mismatch",
+    ]
+    return any(pattern in warning_text for pattern in hard_patterns)
+
+
+def _has_weak_maybe_cover_letter_warning(warnings: list[str]) -> bool:
+    warning_text = " ".join(warnings).casefold()
+    weak_patterns = [
+        "no confirmed fall",
+        "no confirmed fall 2026",
+        "no fall timing",
+        "no timing",
+        "timing unclear",
+        "location/work arrangement unknown",
+        "location unknown",
+        "work arrangement unknown",
+        "unclear location",
+        "unclear work arrangement",
+    ]
+    return any(pattern in warning_text for pattern in weak_patterns)
 
 
 def _optional_float(value: object) -> float | None:

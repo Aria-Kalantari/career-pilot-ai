@@ -80,7 +80,10 @@ def test_ranked_exports_include_cover_letter_tex_path(
         priority="high",
     )
     match = session.query(JobProfileMatch).filter_by(job_id=job.id).one()
-    update_cover_letter_tex_path(match.id, "outputs/2026-05-24/cover_letters/example.tex", session)
+    tex_path = tmp_path / "outputs" / "2026-05-24" / "cover_letters" / "example.tex"
+    tex_path.parent.mkdir(parents=True)
+    tex_path.write_text("tex", encoding="utf-8")
+    update_cover_letter_tex_path(match.id, str(tex_path), session)
     session.commit()
     csv_path = tmp_path / "ranked.csv"
     md_path = tmp_path / "ranked.md"
@@ -90,8 +93,8 @@ def test_ranked_exports_include_cover_letter_tex_path(
 
     rows = _read_csv(csv_path)
     markdown = md_path.read_text(encoding="utf-8")
-    assert rows[0]["cover_letter_tex_path"] == "outputs/2026-05-24/cover_letters/example.tex"
-    assert "Cover letter TEX: outputs/2026-05-24/cover_letters/example.tex" in markdown
+    assert rows[0]["cover_letter_tex_path"] == str(tex_path)
+    assert f"Cover letter TEX: {tex_path}" in markdown
 
 
 def test_ranked_exports_include_cover_letter_pdf_path(
@@ -106,7 +109,10 @@ def test_ranked_exports_include_cover_letter_pdf_path(
         priority="high",
     )
     match = session.query(JobProfileMatch).filter_by(job_id=job.id).one()
-    update_cover_letter_pdf_path(match.id, "outputs/2026-05-24/cover_letters/example.pdf", session)
+    pdf_path = tmp_path / "outputs" / "2026-05-24" / "cover_letters" / "example.pdf"
+    pdf_path.parent.mkdir(parents=True)
+    pdf_path.write_text("pdf", encoding="utf-8")
+    update_cover_letter_pdf_path(match.id, str(pdf_path), session)
     session.commit()
     csv_path = tmp_path / "ranked.csv"
     md_path = tmp_path / "ranked.md"
@@ -116,8 +122,37 @@ def test_ranked_exports_include_cover_letter_pdf_path(
 
     rows = _read_csv(csv_path)
     markdown = md_path.read_text(encoding="utf-8")
-    assert rows[0]["cover_letter_pdf_path"] == "outputs/2026-05-24/cover_letters/example.pdf"
-    assert "Cover letter PDF: outputs/2026-05-24/cover_letters/example.pdf" in markdown
+    assert rows[0]["cover_letter_pdf_path"] == str(pdf_path)
+    assert f"Cover letter PDF: {pdf_path}" in markdown
+
+
+def test_ranked_markdown_omits_missing_cover_letter_paths(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    job = _insert_ranked_job(
+        session,
+        title="Data Analyst Intern",
+        url="https://example.com/jobs/1",
+        score=8.0,
+        priority="high",
+    )
+    match = session.query(JobProfileMatch).filter_by(job_id=job.id).one()
+    update_cover_letter_tex_path(match.id, str(tmp_path / "missing.tex"), session)
+    update_cover_letter_pdf_path(match.id, str(tmp_path / "missing.pdf"), session)
+    session.commit()
+    csv_path = tmp_path / "ranked.csv"
+    md_path = tmp_path / "ranked.md"
+
+    export_jobs_to_csv(session, csv_path, profile_id="data_analyst", ranked_only=True)
+    export_top_jobs_markdown(session, md_path, profile_id="data_analyst", ranked_only=True)
+
+    rows = _read_csv(csv_path)
+    markdown = md_path.read_text(encoding="utf-8")
+    assert rows[0]["cover_letter_tex_path"] == ""
+    assert rows[0]["cover_letter_pdf_path"] == ""
+    assert "Cover letter TEX:" not in markdown
+    assert "Cover letter PDF:" not in markdown
 
 
 def test_ranked_markdown_sorts_by_score_then_priority(

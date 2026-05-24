@@ -194,6 +194,30 @@ def test_parse_linkedin_public_job_title_falls_back_to_known_sharkninja_capitali
     }
 
 
+def test_parse_linkedin_public_job_title_removes_duplicate_company_dash_suffix() -> None:
+    parsed = parse_linkedin_public_job_title(
+        "Strategic Finance (FP&A) Intern - Blue Nile",
+        "https://www.linkedin.com/jobs/view/strategic-finance-fp-a-intern-at-blue-nile-1",
+    )
+
+    assert parsed == {
+        "company": "Blue Nile",
+        "title": "Strategic Finance (FP&A) Intern",
+    }
+
+
+def test_parse_linkedin_public_job_title_removes_duplicate_company_pipe_suffix() -> None:
+    parsed = parse_linkedin_public_job_title(
+        "Temporary Analyst | Northeastern University",
+        "https://www.linkedin.com/jobs/view/temporary-analyst-at-northeastern-university-1",
+    )
+
+    assert parsed == {
+        "company": "Northeastern University",
+        "title": "Temporary Analyst",
+    }
+
+
 def test_parses_organic_results_and_keeps_only_linkedin_job_view_urls() -> None:
     client = FakeClient(
         {

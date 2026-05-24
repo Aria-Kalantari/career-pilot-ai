@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from jobfinder.pdf_compiler import (
+    LOCKED_PDF_MESSAGE,
     LatexCompilationError,
     LatexCompilerNotFoundError,
     compile_tex_to_pdf,
@@ -126,6 +127,107 @@ def test_compile_tex_to_pdf_raises_on_nonzero_return_code(
     assert str(tex_path.resolve()) in str(error.value)
     assert "bad latex" in str(error.value)
     assert "fatal" in str(error.value)
+
+
+def test_compile_tex_to_pdf_raises_clear_error_for_locked_pdf(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    tex_path = tmp_path / "cover.tex"
+    tex_path.write_text("content")
+
+    def fake_run(_args, **_kwargs):
+        for suffix in (".aux", ".log", ".out"):
+            (tmp_path / f"cover{suffix}").write_text("aux")
+        return SimpleNamespace(
+            returncode=1,
+            stdout="! I can't write on file `cover.pdf'.\nPlease type another file name for output.\nEmergency stop.",
+            stderr="",
+        )
+
+    monkeypatch.setattr("shutil.which", lambda _preferred: "pdflatex")
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    with pytest.raises(LatexCompilationError, match="Could not overwrite PDF") as error:
+        compile_tex_to_pdf(tex_path)
+
+    assert LOCKED_PDF_MESSAGE in str(error.value)
+    assert not (tmp_path / "cover.aux").exists()
+    assert not (tmp_path / "cover.log").exists()
+    assert not (tmp_path / "cover.out").exists()
+
+
+def test_compile_tex_to_pdf_force_removes_existing_pdf_before_pdflatex(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    tex_path = tmp_path / "cover.tex"
+    pdf_path = tmp_path / "cover.pdf"
+    tex_path.write_text("content")
+    pdf_path.write_text("old pdf")
+
+    def fake_run(_args, **_kwargs):
+        assert not pdf_path.exists()
+        pdf_path.write_text("new pdf")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("shutil.which", lambda _preferred: "pdflatex")
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    assert compile_tex_to_pdf(tex_path, force=True) == pdf_path
+    assert pdf_path.read_text(encoding="utf-8") == "new pdf"
+
+
+def test_compile_tex_to_pdf_force_permission_error_becomes_clean_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    tex_path = tmp_path / "cover.tex"
+    pdf_path = tmp_path / "cover.pdf"
+    tex_path.write_text("content")
+    pdf_path.write_text("old pdf")
+    original_unlink = Path.unlink
+
+    def fake_unlink(self: Path, *args, **kwargs):
+        if self == pdf_path.resolve():
+            raise PermissionError("locked")
+        return original_unlink(self, *args, **kwargs)
+
+    def fake_run(_args, **_kwargs):
+        pytest.fail("pdflatex should not run when existing PDF cannot be removed")
+
+    monkeypatch.setattr("shutil.which", lambda _preferred: "pdflatex")
+    monkeypatch.setattr("pathlib.Path.unlink", fake_unlink)
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    with pytest.raises(LatexCompilationError, match="Could not overwrite PDF") as error:
+        compile_tex_to_pdf(tex_path, force=True)
+
+    assert LOCKED_PDF_MESSAGE in str(error.value)
+    assert pdf_path.exists()
+
+
+def test_compile_tex_to_pdf_cleans_auxiliary_files_after_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    tex_path = tmp_path / "cover.tex"
+    tex_path.write_text("content")
+
+    def fake_run(_args, **_kwargs):
+        for suffix in (".aux", ".log", ".out"):
+            (tmp_path / f"cover{suffix}").write_text("aux")
+        return SimpleNamespace(returncode=1, stdout="bad latex", stderr="")
+
+    monkeypatch.setattr("shutil.which", lambda _preferred: "pdflatex")
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    with pytest.raises(LatexCompilationError):
+        compile_tex_to_pdf(tex_path)
+
+    assert not (tmp_path / "cover.aux").exists()
+    assert not (tmp_path / "cover.log").exists()
+    assert not (tmp_path / "cover.out").exists()
 
 
 def test_compile_tex_to_pdf_raises_on_timeout(

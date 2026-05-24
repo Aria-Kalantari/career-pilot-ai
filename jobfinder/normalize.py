@@ -80,12 +80,32 @@ def build_dedupe_hash(
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
+def clean_duplicate_company_suffix(title: str, company: str | None) -> str:
+    """Remove a trailing duplicate company name from a parsed job title."""
+    cleaned_title = re.sub(r"\s+", " ", str(title)).strip()
+    cleaned_company = re.sub(r"\s+", " ", str(company or "")).strip()
+    if not cleaned_title or not cleaned_company:
+        return cleaned_title
+
+    company_pattern = r"\s+".join(re.escape(part) for part in cleaned_company.split())
+    patterns = [
+        rf"\s*[-|:]\s*{company_pattern}\s*$",
+        rf"\s+\bat\s+{company_pattern}\s*$",
+    ]
+    for pattern in patterns:
+        updated = re.sub(pattern, "", cleaned_title, flags=re.IGNORECASE).strip()
+        if updated != cleaned_title:
+            return re.sub(r"\s*[-|:]\s*$", "", updated).strip()
+    return cleaned_title
+
+
 def normalize_job(raw_job: dict[str, Any]) -> JobNormalized:
     title = _required_string(raw_job, "title")
     url = _required_string(raw_job, "url")
     source = _required_string(raw_job, "source")
 
     company = _optional_string(raw_job.get("company"))
+    title = clean_duplicate_company_suffix(title, company)
     location = _optional_string(raw_job.get("location"))
     source_query = _optional_string(raw_job.get("source_query"))
     description = _optional_string(raw_job.get("description"))
