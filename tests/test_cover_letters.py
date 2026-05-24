@@ -59,19 +59,24 @@ def test_render_cover_letter_tex_escapes_content_and_has_latex_structure() -> No
         _cover(),
     )
 
-    assert r"\documentclass[11pt]{article}" in tex
-    assert r"\usepackage[margin=0.85in]{geometry}" in tex
+    assert r"\documentclass[10.5pt]{article}" in tex
+    assert r"\usepackage[T1]{fontenc}" in tex
+    assert r"\usepackage{lmodern}" in tex
+    assert r"\usepackage[margin=0.78in]{geometry}" in tex
     assert r"\usepackage{xcolor}" in tex
     assert r"\usepackage{parskip}" in tex
+    assert r"\usepackage{microtype}" in tex
+    assert r"\pagestyle{empty}" in tex
     assert r"\definecolor{accent}{HTML}{1F4E79}" in tex
-    assert r"{\Large\bfseries Arya Kalantari}" in tex
+    assert r"\raggedright" in tex
+    assert r"{\fontsize{18}{21}\selectfont\bfseries Arya Kalantari}" in tex
     assert r"\rule{\textwidth}{0.6pt}" in tex
-    assert r"\begin{tabular}{@{}ll}" in tex
-    assert r"\textbf{Company:} & A\&B Analytics \\" in tex
-    assert r"\textbf{Role:} & Data\_Analyst \#1 \\" in tex
+    assert r"\textbf{Target Role:} Data\_Analyst \#1" in tex
+    assert r"\textbf{Company:} A\&B Analytics" in tex
     assert r"I used Python \& SQL on analytics projects." in tex
     assert "Dear Hiring Team," in tex
     assert tex.count("Dear Hiring Team") == 1
+    assert r"\opening{" not in tex
     assert "```" not in tex
     assert r"Sincerely,\\" in tex
     assert "Arya Kalantari" in tex

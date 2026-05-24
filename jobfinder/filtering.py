@@ -167,6 +167,37 @@ BROAD_ANALYTICS_KEYWORDS = [
     "reporting",
 ]
 
+CANADA_LOCATION_KEYWORDS = [
+    "canada",
+    "in canada",
+    "toronto",
+    "vancouver",
+    "ontario",
+    "british columbia",
+    "montreal",
+    "ca.linkedin.com",
+    "canada-based",
+]
+
+US_REMOTE_COMPATIBLE_KEYWORDS = [
+    "remote us",
+    "remote u.s.",
+    "remote u s",
+    "remote united states",
+    "remote within united states",
+    "remote within the united states",
+    "open to us-based candidates",
+    "open to u.s.-based candidates",
+    "open to u s based candidates",
+    "u.s.-based applicants",
+    "us-based applicants",
+    "u s based applicants",
+    "work from anywhere in the us",
+    "work from anywhere in the u.s.",
+    "work from anywhere in the u s",
+    "work from anywhere in united states",
+]
+
 
 @dataclass(frozen=True, kw_only=True, slots=True)
 class EligibilityResult:
@@ -189,10 +220,11 @@ def evaluate_job_eligibility(job: JobNormalized | dict[str, Any]) -> Eligibility
     description = _job_value(job, "description")
     company = _job_value(job, "company")
     location = _job_value(job, "location")
+    url = _job_value(job, "url")
 
     title_text = _to_search_text(title)
     combined_text = _to_search_text(" ".join([title, description]))
-    context_text = _to_search_text(" ".join([title, description, company, location]))
+    context_text = _to_search_text(" ".join([title, description, company, location, url]))
 
     matched_role_keywords = _match_keywords(combined_text, ROLE_INCLUDE_KEYWORDS)
     matched_timing_keywords = _match_keywords(combined_text, TIMING_KEYWORDS)
@@ -207,6 +239,9 @@ def evaluate_job_eligibility(job: JobNormalized | dict[str, Any]) -> Eligibility
     clearance_matches = _match_keywords(combined_text, CLEARANCE_EXPORT_CONTROL_KEYWORDS)
     low_quality_matches = _match_keywords(context_text, LOW_QUALITY_WARNING_KEYWORDS)
     primary_low_quality_matches = _match_keywords(context_text, PRIMARY_LOW_QUALITY_KEYWORDS)
+    canada_location_matches = _match_keywords(context_text, CANADA_LOCATION_KEYWORDS)
+    us_remote_compatible_matches = _match_keywords(context_text, US_REMOTE_COMPATIBLE_KEYWORDS)
+    has_canada_location_mismatch = bool(canada_location_matches and not us_remote_compatible_matches)
 
     degree_filter_status = None
     degree_filter_reason = None
@@ -217,7 +252,9 @@ def evaluate_job_eligibility(job: JobNormalized | dict[str, Any]) -> Eligibility
         degree_filter_status = "maybe_degree_warning"
         degree_filter_reason = _matched_reason("PhD preference found", soft_degree_matches)
 
-    citizenship_clearance_warning = bool(citizenship_matches or clearance_matches)
+    citizenship_clearance_warning = bool(
+        citizenship_matches or clearance_matches or has_canada_location_mismatch
+    )
     citizenship_clearance_reason = None
     if citizenship_matches:
         citizenship_clearance_reason = _matched_reason(
@@ -228,6 +265,11 @@ def evaluate_job_eligibility(job: JobNormalized | dict[str, Any]) -> Eligibility
         citizenship_clearance_reason = _matched_reason(
             "Clearance or export-control language needs manual review",
             clearance_matches,
+        )
+    elif has_canada_location_mismatch:
+        citizenship_clearance_reason = _matched_reason(
+            "Canada-based role; candidate has U.S. work authorization, not Canadian work authorization",
+            canada_location_matches,
         )
 
     low_quality_warning = bool(low_quality_matches)
@@ -306,7 +348,7 @@ def evaluate_job_eligibility(job: JobNormalized | dict[str, Any]) -> Eligibility
         eligibility_status = "maybe_degree_warning"
         eligibility_reason = f"{eligibility_reason} {degree_filter_reason}"
 
-    if citizenship_matches and not eligibility_status.startswith("skip_"):
+    if (citizenship_matches or has_canada_location_mismatch) and not eligibility_status.startswith("skip_"):
         eligibility_status = "maybe_citizenship_warning"
         eligibility_reason = f"{eligibility_reason} {citizenship_clearance_reason}"
 

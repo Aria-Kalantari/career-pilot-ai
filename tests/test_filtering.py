@@ -194,6 +194,85 @@ def test_unrelated_role_is_skip_unrelated() -> None:
     assert result.eligibility_status == "skip_unrelated"
 
 
+def test_canada_job_gets_location_work_authorization_warning() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Engineering Intern in Canada",
+            "description": "Fall 2026 internship working with data pipelines.",
+            "company": "Super.com",
+            "location": "Canada",
+            "url": "https://ca.linkedin.com/jobs/view/data-engineering-intern-at-super-com-4413079131",
+        }
+    )
+
+    assert result.eligibility_status == "maybe_citizenship_warning"
+    assert result.citizenship_clearance_warning is True
+    assert result.citizenship_clearance_reason is not None
+    assert "Canada-based role" in result.citizenship_clearance_reason
+    assert "not Canadian work authorization" in result.citizenship_clearance_reason
+
+
+def test_canada_job_is_not_clean_eligible_unless_us_remote_compatible() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Analyst Intern in Canada",
+            "description": "Fall 2026 internship in Toronto with SQL dashboards.",
+            "company": "Acme",
+            "location": "Toronto, Ontario, Canada",
+            "url": "https://ca.linkedin.com/jobs/view/data-analyst-intern-at-acme-123",
+        }
+    )
+
+    assert result.eligibility_status == "maybe_citizenship_warning"
+    assert result.eligibility_status != "eligible"
+
+
+def test_canada_remote_open_to_us_based_candidates_can_remain_eligible() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Analyst Intern",
+            "description": (
+                "Fall 2026 remote role. Open to U.S.-based candidates and remote "
+                "within the United States."
+            ),
+            "company": "Acme Canada",
+            "location": "Remote",
+            "url": "https://ca.linkedin.com/jobs/view/data-analyst-intern-at-acme-123",
+        }
+    )
+
+    assert result.eligibility_status == "eligible"
+    assert result.citizenship_clearance_warning is False
+
+
+def test_us_remote_job_remains_acceptable() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Remote Data Analyst Intern",
+            "description": "Fall 2026 remote role within the United States using SQL.",
+            "company": "Acme",
+            "location": "Remote, United States",
+            "url": "https://example.com/jobs/remote-data-analyst-intern",
+        }
+    )
+
+    assert result.eligibility_status == "eligible"
+    assert result.citizenship_clearance_warning is False
+
+
+def test_dfw_texas_job_remains_eligible() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Analyst Intern",
+            "description": "Fall 2026 internship using SQL dashboards.",
+            "company": "Acme",
+            "location": "Richardson, TX",
+        }
+    )
+
+    assert result.eligibility_status == "eligible"
+
+
 @pytest.fixture()
 def session(tmp_path: Path) -> Iterator[Session]:
     engine = make_engine(tmp_path / "jobs.db")

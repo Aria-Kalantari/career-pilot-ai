@@ -43,14 +43,19 @@ def test_cover_letter_prompt_uses_matched_skills_and_angle() -> None:
 def test_cover_letter_prompt_includes_length_and_cliche_constraints() -> None:
     prompt = build_cover_letter_prompt({}, {}, {})
 
-    assert "Opening should be 1 to 2 sentences" in prompt
-    assert "Each body paragraph should be 2 to 4 sentences" in prompt
+    assert "Opening should be 1 sentence only" in prompt
+    assert "Each body paragraph should be no more than 2 to 3 sentences" in prompt
     assert "Closing should be 1 to 2 sentences" in prompt
+    assert "5 to 7 sentences" in prompt
+    assert "choose only the strongest 1 to 2 projects" in prompt
+    assert "Avoid long sentences with many commas" in prompt
     assert "Avoid repeating the same availability/work authorization sentence" in prompt
+    assert "I am a U.S. Permanent Resident and do not require visa sponsorship" in prompt
     assert "In today's fast-paced digital landscape" in prompt
+    assert "I am writing to apply" in prompt
     assert "I am thrilled to apply" in prompt
     assert "I am uniquely positioned" in prompt
-    assert "ever-evolving world" in prompt
+    assert "ever-evolving" in prompt
     assert "passion for leveraging data" in prompt
     assert "Do not output LaTeX" in prompt
 
@@ -67,3 +72,13 @@ def test_cover_letter_prompt_forbids_salutations_in_structured_fields() -> None:
     assert "To Whom It May Concern" in prompt
     assert "Hello" in prompt
     assert "Hi" in prompt
+
+
+def test_cover_letter_prompt_warns_about_non_us_roles() -> None:
+    prompt = build_cover_letter_prompt({}, {}, {})
+
+    assert "Do not generate a confident cover letter for non-U.S. roles" in prompt
+    assert "Canada-based or non-U.S." in prompt
+    assert "U.S.-based remote work" in prompt
+    assert "Do not imply the candidate has Canadian work authorization" in prompt
+    assert "can legally work in Canada" in prompt

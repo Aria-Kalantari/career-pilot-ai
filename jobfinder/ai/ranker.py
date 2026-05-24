@@ -54,7 +54,7 @@ def rank_job_for_profile(
         raise RankingError(f"OpenAI ranking request failed: {error}") from error
 
     try:
-        return normalize_ranking_consistency(_extract_ranking_dict(completion))
+        return normalize_ranking_consistency(_extract_ranking_dict(completion), job=job)
     except (AttributeError, TypeError, ValueError, ValidationError) as error:
         raise RankingError(f"OpenAI ranking response could not be parsed: {error}") from error
 
@@ -71,13 +71,36 @@ def description_hash_for_job(job: Job) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def normalize_ranking_consistency(ranking: dict[str, Any]) -> dict[str, Any]:
+def normalize_ranking_consistency(
+    ranking: dict[str, Any],
+    job: object | dict[str, Any] | None = None,
+) -> dict[str, Any]:
     normalized = dict(ranking)
     base_score = _optional_float(normalized.get("fit_score"))
     final_score = base_score
     recommendation = str(normalized.get("apply_recommendation") or "").casefold()
     priority = str(normalized.get("priority") or "").casefold()
     changed = False
+    normalized["warnings"] = _warnings_list(normalized.get("warnings"))
+
+    if _has_non_us_work_authorization_mismatch(job, normalized["warnings"]):
+        warning = (
+            "Canada-based or non-U.S. role needs location/work-authorization review; "
+            "candidate has U.S. work authorization, not Canadian work authorization."
+        )
+        if warning not in normalized["warnings"]:
+            normalized["warnings"].append(warning)
+        if recommendation == "apply":
+            normalized["apply_recommendation"] = "maybe"
+            recommendation = "maybe"
+            changed = True
+        if priority != "low":
+            normalized["priority"] = "low"
+            priority = "low"
+            changed = True
+        if final_score is not None and final_score > 6.0:
+            final_score = 6.0
+            changed = True
 
     if recommendation == "skip":
         if final_score is not None and final_score > 3.0:
@@ -96,7 +119,6 @@ def normalize_ranking_consistency(ranking: dict[str, Any]) -> dict[str, Any]:
 
     normalized["base_fit_score"] = base_score
     normalized["final_fit_score"] = final_score
-    normalized["warnings"] = _warnings_list(normalized.get("warnings"))
     if changed:
         warning = "Score normalized for consistency with recommendation."
         if warning not in normalized["warnings"]:
@@ -132,6 +154,68 @@ def _warnings_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item) for item in value]
+
+
+def _has_non_us_work_authorization_mismatch(
+    job: object | dict[str, Any] | None,
+    warnings: list[str],
+) -> bool:
+    warning_text = _search_text(" ".join(warnings))
+    if "canada" in warning_text and "work authorization" in warning_text:
+        return True
+    if "non u s" in warning_text and "work authorization" in warning_text:
+        return True
+    if job is None:
+        return False
+
+    context = _search_text(
+        " ".join(
+            [
+                _job_text(job, "title"),
+                _job_text(job, "company"),
+                _job_text(job, "location"),
+                _job_text(job, "url"),
+                _job_text(job, "canonical_url"),
+                _job_text(job, "description"),
+            ]
+        )
+    )
+    canada_indicators = [
+        "canada",
+        "toronto",
+        "vancouver",
+        "ontario",
+        "british columbia",
+        "montreal",
+        "ca linkedin com",
+    ]
+    us_remote_compatible = [
+        "remote us",
+        "remote u s",
+        "remote united states",
+        "remote within united states",
+        "remote within the united states",
+        "open to us based candidates",
+        "open to u s based candidates",
+        "u s based applicants",
+        "us based applicants",
+        "work from anywhere in the us",
+        "work from anywhere in the u s",
+        "work from anywhere in united states",
+    ]
+    return any(indicator in context for indicator in canada_indicators) and not any(
+        phrase in context for phrase in us_remote_compatible
+    )
+
+
+def _job_text(job: object | dict[str, Any], field_name: str) -> str:
+    value = job.get(field_name) if isinstance(job, dict) else getattr(job, field_name, None)
+    return "" if value is None else str(value)
+
+
+def _search_text(value: str) -> str:
+    normalized = value.casefold()
+    return " ".join("".join(character if character.isalnum() else " " for character in normalized).split())
 
 
 def _should_send_reasoning_effort(

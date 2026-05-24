@@ -67,7 +67,20 @@ def load_profile_search_queries(profile_id: str) -> dict[str, Any]:
     if not isinstance(loaded, dict):
         raise ValueError(f"Profile search_queries.yaml must contain a mapping: {queries_path}")
 
+    loaded.setdefault("queries", {})
+    loaded.setdefault("search_intent", {})
+    if not isinstance(loaded["queries"], dict):
+        raise ValueError(f"Profile search_queries.yaml queries must contain a mapping: {queries_path}")
+    if not isinstance(loaded["search_intent"], dict):
+        raise ValueError(
+            f"Profile search_queries.yaml search_intent must contain a mapping: {queries_path}"
+        )
+
     return loaded
+
+
+def get_profile_search_intent(profile_id: str) -> dict[str, Any]:
+    return load_profile_search_queries(profile_id).get("search_intent", {})
 
 
 def _profile_dir(profile_id: str) -> Path:

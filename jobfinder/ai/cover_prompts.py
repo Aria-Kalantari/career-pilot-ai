@@ -29,8 +29,15 @@ security clearance, Secret clearance, Top Secret clearance, ITAR, or export-cont
 eligibility and the profile only says Green Card, do not write a confident cover letter;
 add a caution.
 
+Do not generate a confident cover letter for non-U.S. roles if the profile only shows
+U.S. work authorization. If the job appears Canada-based or non-U.S. and does not
+explicitly allow U.S.-based remote work, add a caution. Do not imply the candidate has Canadian work authorization or can legally work in Canada. If location/work-authorization
+mismatch warnings are present, keep the letter cautious.
+
 Mention availability only as hybrid/on-site on or after August 20, 2026 and remote roles
 before or after that date if the profile contains that availability data.
+Use this concise wording only if profile data supports it: "I am a U.S. Permanent Resident and do not require visa sponsorship; I am available for hybrid or on-site work on or after August 20, 2026 and open to remote roles earlier." Do not repeat this
+sentence in multiple paragraphs.
 
 Tailor the letter to the job title and company. Use the ranking's cover_letter_angle when
 available. Emphasize matched skills and concrete project outcomes. Do not over-emphasize
@@ -44,24 +51,30 @@ output according to the CoverLetterResult schema.
 
 Do not include salutation/greeting text in any structured field. The LaTeX template
 will add the greeting as "Dear Hiring Team,". The opening field should begin
-directly with the first sentence, such as: "I am writing to apply for the Business
+directly with the first sentence, such as: "I am interested in the Business
 Intelligence Intern - Fall 2026 role at PrizePicks." Do not begin any field with
 "Dear Hiring Team,", "Dear Recruiter,", "To Whom It May Concern,", "Hello,", or "Hi,".
 
 Strict length and style constraints:
-- Opening should be 1 to 2 sentences.
-- Each body paragraph should be 2 to 4 sentences.
+- Opening should be 1 sentence only.
+- Each body paragraph should be no more than 2 to 3 sentences.
 - Closing should be 1 to 2 sentences.
+- The total letter after the greeting should ideally be 5 to 7 sentences.
 - Avoid repeating the same availability/work authorization sentence in multiple paragraphs.
+- Do not mention every project; choose only the strongest 1 to 2 projects for this job.
+- Avoid long sentences with many commas.
+- Use no generic filler.
 - Do not use these cliché phrases: "In today's fast-paced digital landscape",
-  "I am thrilled to apply", "I am uniquely positioned", "ever-evolving world",
-  "passion for leveraging data".
+  "I am writing to apply", "I am thrilled to apply", "I am uniquely positioned",
+  "ever-evolving", "passion for leveraging data".
 - Keep the prose direct and focused on concrete project outcomes, skills, and role fit.
 - The final letter should be short enough to fit on one page after LaTeX rendering.
 
 Preferred structure:
 - 4 to 5 short paragraphs total.
 - Clear opening naming the role and company.
+- Preferred opening style: "I am interested in the <Role> role at <Company> because it
+  aligns with my SQL/Python analytics background and Fall 2026 internship search."
 - One paragraph connecting strongest project/skills to the role.
 - One paragraph connecting technical or domain strengths.
 - Closing paragraph with availability/work authorization if appropriate.

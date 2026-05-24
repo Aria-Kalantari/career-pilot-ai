@@ -135,6 +135,46 @@ def test_apply_recommendation_remains_unchanged_when_consistent() -> None:
     assert ranking["warnings"] == []
 
 
+def test_canada_job_apply_high_is_downgraded_for_work_authorization_mismatch() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 9.0,
+            "apply_recommendation": "apply",
+            "priority": "high",
+            "warnings": [],
+        },
+        job=_job(
+            title="Data Engineering Intern in Canada",
+            location="Canada",
+            url="https://ca.linkedin.com/jobs/view/data-engineering-intern-at-super-com-4413079131",
+            description="Canada-based internship.",
+        ),
+    )
+
+    assert ranking["base_fit_score"] == 9.0
+    assert ranking["final_fit_score"] <= 6.0
+    assert ranking["apply_recommendation"] == "maybe"
+    assert ranking["priority"] == "low"
+    assert any("Canadian work authorization" in warning for warning in ranking["warnings"])
+
+
+def test_canada_job_maybe_low_remains_maybe_low() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 6.0,
+            "apply_recommendation": "maybe",
+            "priority": "low",
+            "warnings": [
+                "Canada-based role; candidate has U.S. work authorization, not Canadian work authorization."
+            ],
+        }
+    )
+
+    assert ranking["final_fit_score"] == 6.0
+    assert ranking["apply_recommendation"] == "maybe"
+    assert ranking["priority"] == "low"
+
+
 def test_normalization_handles_missing_or_none_warnings() -> None:
     missing_warnings = normalize_ranking_consistency(
         {
@@ -210,14 +250,19 @@ def _ranking_result() -> RankingResult:
     )
 
 
-def _job(description: str = "Fall 2026 SQL analytics internship."):
+def _job(
+    description: str = "Fall 2026 SQL analytics internship.",
+    title: str = "Data Analyst Intern",
+    location: str = "Dallas, TX",
+    url: str = "https://example.com/jobs/1",
+):
     return SimpleNamespace(
         id=1,
-        title="Data Analyst Intern",
+        title=title,
         company="Acme Analytics",
-        location="Dallas, TX",
-        url="https://example.com/jobs/1",
-        canonical_url="https://example.com/jobs/1",
+        location=location,
+        url=url,
+        canonical_url=url,
         description=description,
         date_posted=None,
         date_found="2026-05-23T00:00:00+00:00",

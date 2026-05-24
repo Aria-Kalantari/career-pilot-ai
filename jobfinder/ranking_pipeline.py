@@ -21,6 +21,7 @@ def rank_jobs_for_profile(
     client: Any,
     model: str,
     limit: int = 20,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     profile = load_profile(profile_id)
     cached_count = _cached_count(profile_id, session, model)
@@ -34,6 +35,7 @@ def rank_jobs_for_profile(
     summary: dict[str, Any] = {
         "profile_id": profile_id,
         "model": model,
+        "reasoning_effort": reasoning_effort,
         "total_candidates": len(unranked_jobs),
         "total_ranked": 0,
         "total_skipped_cached": cached_count,
@@ -44,7 +46,13 @@ def rank_jobs_for_profile(
     for job in unranked_jobs:
         try:
             with session.begin_nested():
-                ranking = rank_job_for_profile(job, profile, client, model)
+                ranking = rank_job_for_profile(
+                    job,
+                    profile,
+                    client,
+                    model,
+                    reasoning_effort=reasoning_effort,
+                )
                 upsert_job_profile_match(
                     job_id=job.id,
                     profile_id=profile_id,
@@ -66,6 +74,7 @@ def rank_jobs_for_all_profiles(
     client: Any,
     model: str,
     limit_per_profile: int = 20,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     profile_summaries = {
         profile_id: rank_jobs_for_profile(
@@ -74,12 +83,14 @@ def rank_jobs_for_all_profiles(
             client=client,
             model=model,
             limit=limit_per_profile,
+            reasoning_effort=reasoning_effort,
         )
         for profile_id in list_profile_ids()
     }
 
     return {
         "model": model,
+        "reasoning_effort": reasoning_effort,
         "limit_per_profile": limit_per_profile,
         "profiles": profile_summaries,
         "total_candidates": sum(
