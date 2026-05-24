@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -10,6 +11,10 @@ from jobfinder.collectors.base import BaseCollector
 
 
 SERPAPI_SEARCH_URL = "https://serpapi.com/search.json"
+KNOWN_COMPANY_NAMES = {
+    "prizepicks": "PrizePicks",
+    "sharkninja": "SharkNinja",
+}
 
 
 class SerpAPIWebSearchCollector(BaseCollector):
@@ -82,12 +87,22 @@ class SerpAPIWebSearchCollector(BaseCollector):
             return None
         self.quality_stats["total_linkedin_job_view_kept"] += 1
 
+        parsed_title = parse_linkedin_public_job_title(
+            _clean_string(result.get("title")) or "LinkedIn Job Posting",
+            url,
+        )
+        company = parsed_title["company"] or "LinkedIn"
+        title = parsed_title["title"]
+        description = _clean_string(result.get("snippet"))
+        if description is None and company != "LinkedIn":
+            description = f"Public LinkedIn job result for {title} at {company}."
+
         return {
-            "title": _clean_string(result.get("title")) or "LinkedIn Job Posting",
-            "company": "LinkedIn",
+            "title": title,
+            "company": company,
             "location": None,
             "url": url,
-            "description": _clean_string(result.get("snippet")),
+            "description": description,
             "source": "serpapi_linkedin_public_search",
             "source_query": query,
             "date_posted": None,
@@ -103,6 +118,35 @@ def is_linkedin_job_view_url(url: str) -> bool:
     if hostname != "linkedin.com" and not hostname.endswith(".linkedin.com"):
         return False
     return path.startswith("/jobs/view/") and len(path) > len("/jobs/view/")
+
+
+def parse_linkedin_public_job_title(raw_title: str, url: str | None = None) -> dict[str, str | None]:
+    cleaned_title = _sanitize_linkedin_title(raw_title)
+
+    hiring_match = re.split(r"\s+hiring\s+", cleaned_title, maxsplit=1, flags=re.IGNORECASE)
+    if len(hiring_match) == 2:
+        company = _clean_string(hiring_match[0])
+        role = _clean_linkedin_job_title(hiring_match[1])
+        if company and role:
+            return {"company": normalize_company_name(company), "title": role}
+
+    if " at " in cleaned_title:
+        role, company = cleaned_title.rsplit(" at ", 1)
+        role = _clean_linkedin_job_title(role)
+        company = _clean_string(company)
+        if role and company:
+            return {"company": normalize_company_name(company), "title": role}
+
+    company_from_url = _company_from_linkedin_url_slug(url)
+    return {
+        "company": company_from_url or "LinkedIn",
+        "title": _clean_linkedin_job_title(cleaned_title),
+    }
+
+
+def normalize_company_name(company: str) -> str:
+    cleaned_company = re.sub(r"\s+", " ", company).strip()
+    return KNOWN_COMPANY_NAMES.get(cleaned_company.casefold(), cleaned_company)
 
 
 @retry(
@@ -126,3 +170,75 @@ def _clean_string(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _sanitize_linkedin_title(value: str) -> str:
+    text = str(value).replace(" | LinkedIn", "")
+    text = text.replace("\u2026", "...")
+    text = text.replace("\u00e2\u20ac\u00a6", "...")
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"(?:\.{3}|…)+$", "", text).strip()
+    return re.sub(r"\s+", " ", text).strip() or "LinkedIn Job Posting"
+
+
+def _clean_linkedin_job_title(value: str) -> str:
+    text = _strip_linkedin_location_suffix(value)
+    text = _strip_unclosed_parenthetical_suffix(text)
+    text = re.sub(r"\s+(?:in|at|for)$", "", text, flags=re.IGNORECASE).strip()
+    text = re.sub(r"\s*[,:\-]+\s*$", "", text).strip()
+    return re.sub(r"\s+", " ", text).strip() or "LinkedIn Job Posting"
+
+
+def _strip_linkedin_location_suffix(value: str) -> str:
+    text = _sanitize_linkedin_title(value)
+    if " in " not in text:
+        return text
+
+    before, suffix = text.rsplit(" in ", 1)
+    if before.strip() and _looks_like_location_suffix(suffix):
+        return before.strip()
+    return text
+
+
+def _strip_unclosed_parenthetical_suffix(value: str) -> str:
+    text = value.strip()
+    if text.count("(") > text.count(")"):
+        text = re.sub(r"\s*\([^)]*$", "", text).strip()
+    return text
+
+
+def _looks_like_location_suffix(value: str) -> bool:
+    suffix = value.strip().casefold()
+    if not suffix or len(suffix) > 80:
+        return False
+    if "," in suffix:
+        return True
+    return suffix in {
+        "united states",
+        "remote",
+        "hybrid",
+        "on-site",
+        "onsite",
+        "worldwide",
+    } or suffix.endswith(" area") or suffix.endswith(" metropolitan area")
+
+
+def _company_from_linkedin_url_slug(url: str | None) -> str | None:
+    if not url:
+        return None
+    parsed = urlparse(url.strip())
+    path = parsed.path.strip("/")
+    marker = "jobs/view/"
+    if marker not in path:
+        return None
+
+    slug = path.split(marker, 1)[1].strip("/")
+    slug = re.sub(r"-?\d+$", "", slug).strip("-")
+    if "-at-" not in slug:
+        return None
+
+    company_slug = slug.rsplit("-at-", 1)[1].strip("-")
+    if not company_slug:
+        return None
+    company = " ".join(part.capitalize() for part in company_slug.split("-") if part)
+    return normalize_company_name(company)
