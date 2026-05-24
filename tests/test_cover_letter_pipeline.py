@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from jobfinder.ai.ranker import description_hash_for_job
 from jobfinder.cover_letter_pipeline import generate_cover_letters_for_profile
+from jobfinder.cover_letter_pipeline import compile_cover_letter_pdfs_for_profile
 from jobfinder.db import (
     Base,
     Job,
@@ -18,8 +19,11 @@ from jobfinder.db import (
     insert_job_if_new,
     make_engine,
     update_job_eligibility,
+    update_cover_letter_pdf_path,
+    update_cover_letter_tex_path,
     upsert_job_profile_match,
 )
+from jobfinder.pdf_compiler import LatexCompilationError
 from jobfinder.filtering import evaluate_job_eligibility
 from jobfinder.normalize import normalize_job
 
@@ -111,6 +115,124 @@ def test_cover_letter_pipeline_respects_limit(
 
     assert summary["total_candidates"] == 1
     assert summary["total_generated"] == 1
+
+
+def test_update_cover_letter_pdf_path_updates_match_row(session: Session) -> None:
+    job = _insert_ranked_job(session, "Data Analyst Intern", 9.0, "high", "apply")
+    match = session.scalar(select(JobProfileMatch).where(JobProfileMatch.job_id == job.id))
+    assert match is not None
+
+    update_cover_letter_pdf_path(match.id, "outputs/example.pdf", session)
+
+    session.flush()
+    assert match.cover_letter_pdf_path == "outputs/example.pdf"
+
+
+def test_compile_cover_letter_pdfs_for_profile_compiles_existing_tex(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    job = _insert_ranked_job(session, "Data Analyst Intern", 9.0, "high", "apply")
+    match = session.scalar(select(JobProfileMatch).where(JobProfileMatch.job_id == job.id))
+    assert match is not None
+    tex_path = tmp_path / "cover.tex"
+    tex_path.write_text("content", encoding="utf-8")
+    update_cover_letter_tex_path(match.id, str(tex_path), session)
+
+    monkeypatch.setattr("jobfinder.cover_letter_pipeline.find_latex_compiler", lambda _compiler: "pdflatex")
+    monkeypatch.setattr(
+        "jobfinder.cover_letter_pipeline.compile_tex_to_pdf",
+        lambda tex, compiler="pdflatex": tex.with_suffix(".pdf"),
+    )
+
+    summary = compile_cover_letter_pdfs_for_profile("data_analyst", session)
+
+    assert summary["total_candidates"] == 1
+    assert summary["total_compiled"] == 1
+    assert summary["total_errors"] == 0
+    assert summary["outputs"] == [str(tex_path.with_suffix(".pdf"))]
+    assert match.cover_letter_pdf_path == str(tex_path.with_suffix(".pdf"))
+
+
+def test_compile_cover_letter_pdfs_for_profile_skips_missing_tex(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    job = _insert_ranked_job(session, "Data Analyst Intern", 9.0, "high", "apply")
+    match = session.scalar(select(JobProfileMatch).where(JobProfileMatch.job_id == job.id))
+    assert match is not None
+    update_cover_letter_tex_path(match.id, str(tmp_path / "missing.tex"), session)
+    monkeypatch.setattr("jobfinder.cover_letter_pipeline.find_latex_compiler", lambda _compiler: "pdflatex")
+
+    summary = compile_cover_letter_pdfs_for_profile("data_analyst", session)
+
+    assert summary["total_candidates"] == 1
+    assert summary["total_compiled"] == 0
+    assert summary["total_errors"] == 1
+    assert "does not exist" in summary["errors"][0]
+
+
+def test_compile_cover_letter_pdfs_for_profile_continues_after_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    first = _insert_ranked_job(session, "First Data Analyst Intern", 9.0, "high", "apply")
+    second = _insert_ranked_job(session, "Second Data Analyst Intern", 8.0, "medium", "apply")
+    first_match = session.scalar(select(JobProfileMatch).where(JobProfileMatch.job_id == first.id))
+    second_match = session.scalar(select(JobProfileMatch).where(JobProfileMatch.job_id == second.id))
+    assert first_match is not None
+    assert second_match is not None
+    first_tex = tmp_path / "first.tex"
+    second_tex = tmp_path / "second.tex"
+    first_tex.write_text("content", encoding="utf-8")
+    second_tex.write_text("content", encoding="utf-8")
+    update_cover_letter_tex_path(first_match.id, str(first_tex), session)
+    update_cover_letter_tex_path(second_match.id, str(second_tex), session)
+
+    def fake_compile(tex: Path, compiler: str = "pdflatex") -> Path:
+        if tex.name == "first.tex":
+            raise LatexCompilationError("bad latex")
+        return tex.with_suffix(".pdf")
+
+    monkeypatch.setattr("jobfinder.cover_letter_pipeline.find_latex_compiler", lambda _compiler: "pdflatex")
+    monkeypatch.setattr("jobfinder.cover_letter_pipeline.compile_tex_to_pdf", fake_compile)
+
+    summary = compile_cover_letter_pdfs_for_profile("data_analyst", session)
+
+    assert summary["total_candidates"] == 2
+    assert summary["total_compiled"] == 1
+    assert summary["total_errors"] == 1
+    assert "bad latex" in summary["errors"][0]
+    assert second_match.cover_letter_pdf_path == str(second_tex.with_suffix(".pdf"))
+
+
+def test_compile_cover_letter_pdfs_for_profile_respects_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    first = _insert_ranked_job(session, "First Data Analyst Intern", 9.0, "high", "apply")
+    second = _insert_ranked_job(session, "Second Data Analyst Intern", 8.0, "medium", "apply")
+    for job in (first, second):
+        match = session.scalar(select(JobProfileMatch).where(JobProfileMatch.job_id == job.id))
+        assert match is not None
+        tex_path = tmp_path / f"{job.id}.tex"
+        tex_path.write_text("content", encoding="utf-8")
+        update_cover_letter_tex_path(match.id, str(tex_path), session)
+
+    monkeypatch.setattr("jobfinder.cover_letter_pipeline.find_latex_compiler", lambda _compiler: "pdflatex")
+    monkeypatch.setattr(
+        "jobfinder.cover_letter_pipeline.compile_tex_to_pdf",
+        lambda tex, compiler="pdflatex": tex.with_suffix(".pdf"),
+    )
+
+    summary = compile_cover_letter_pdfs_for_profile("data_analyst", session, limit=1)
+
+    assert summary["total_candidates"] == 1
+    assert summary["total_compiled"] == 1
 
 
 def _insert_ranked_job(

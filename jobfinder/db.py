@@ -629,6 +629,19 @@ def update_cover_letter_tex_path(
     session.flush()
 
 
+def update_cover_letter_pdf_path(
+    match_id: int,
+    pdf_path: str,
+    session: Session,
+) -> None:
+    match = session.get(JobProfileMatch, match_id)
+    if match is None:
+        raise ValueError(f"JobProfileMatch not found: {match_id}")
+    match.cover_letter_pdf_path = pdf_path
+    match.updated_at = _utc_now()
+    session.flush()
+
+
 def _upsert_job_source(
     job_id: int,
     job: JobNormalized,

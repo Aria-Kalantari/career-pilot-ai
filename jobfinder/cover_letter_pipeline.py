@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from jobfinder.ai.cover_letter_generator import (
@@ -10,8 +12,16 @@ from jobfinder.ai.cover_letter_generator import (
 )
 from jobfinder.cover_letters import write_cover_letter_tex
 from jobfinder.db import (
+    JobProfileMatch,
     get_ranked_jobs_for_cover_letters,
+    update_cover_letter_pdf_path,
     update_cover_letter_tex_path,
+)
+from jobfinder.pdf_compiler import (
+    LatexCompilationError,
+    LatexCompilerNotFoundError,
+    compile_tex_to_pdf,
+    find_latex_compiler,
 )
 from jobfinder.profiles import list_profile_ids, load_profile
 
@@ -116,3 +126,113 @@ def generate_cover_letters_for_all_profiles(
             for output in summary.get("outputs", [])
         ],
     }
+
+
+def compile_cover_letter_pdfs_for_profile(
+    profile_id: str,
+    session: Session,
+    compiler: str = "pdflatex",
+    limit: int | None = None,
+) -> dict[str, Any]:
+    candidates = _get_cover_letter_matches_for_pdf_compile(profile_id, session, limit)
+    summary: dict[str, Any] = {
+        "profile_id": profile_id,
+        "compiler": compiler,
+        "total_candidates": len(candidates),
+        "total_compiled": 0,
+        "total_errors": 0,
+        "outputs": [],
+        "errors": [],
+    }
+
+    if not candidates:
+        return summary
+    if find_latex_compiler(compiler) is None:
+        raise LatexCompilerNotFoundError(
+            "No LaTeX compiler found. Install MiKTeX or TeX Live, or pass --compiler."
+        )
+
+    for match in candidates:
+        tex_path = Path(match.cover_letter_tex_path or "")
+        try:
+            if not tex_path.is_file():
+                raise LatexCompilationError(f"LaTeX source file does not exist: {tex_path}")
+
+            pdf_path = compile_tex_to_pdf(tex_path, compiler=compiler)
+            update_cover_letter_pdf_path(match.id, str(pdf_path), session)
+            summary["total_compiled"] += 1
+            summary["outputs"].append(str(pdf_path))
+        except (LatexCompilationError, OSError, ValueError) as error:
+            summary["total_errors"] += 1
+            summary["errors"].append(f"Match {match.id}: {error}")
+
+    return summary
+
+
+def compile_cover_letter_pdfs_for_all_profiles(
+    session: Session,
+    compiler: str = "pdflatex",
+    limit_per_profile: int | None = None,
+) -> dict[str, Any]:
+    profile_summaries = {
+        profile_id: compile_cover_letter_pdfs_for_profile(
+            profile_id=profile_id,
+            session=session,
+            compiler=compiler,
+            limit=limit_per_profile,
+        )
+        for profile_id in list_profile_ids()
+    }
+
+    return {
+        "compiler": compiler,
+        "limit_per_profile": limit_per_profile,
+        "profiles": profile_summaries,
+        "total_candidates": sum(
+            summary["total_candidates"] for summary in profile_summaries.values()
+        ),
+        "total_compiled": sum(
+            summary["total_compiled"] for summary in profile_summaries.values()
+        ),
+        "total_errors": sum(summary["total_errors"] for summary in profile_summaries.values()),
+        "outputs": [
+            output
+            for summary in profile_summaries.values()
+            for output in summary.get("outputs", [])
+        ],
+        "errors": [
+            error
+            for summary in profile_summaries.values()
+            for error in summary.get("errors", [])
+        ],
+    }
+
+
+def _get_cover_letter_matches_for_pdf_compile(
+    profile_id: str,
+    session: Session,
+    limit: int | None,
+) -> list[JobProfileMatch]:
+    statement = (
+        select(JobProfileMatch)
+        .where(JobProfileMatch.profile_id == profile_id)
+        .where(JobProfileMatch.cover_letter_tex_path.is_not(None))
+    )
+    matches = [
+        match
+        for match in session.scalars(statement)
+        if (match.apply_recommendation or "").casefold() != "skip"
+    ]
+    matches.sort(key=_pdf_compile_sort_key)
+    if limit is not None:
+        return matches[:limit]
+    return matches
+
+
+def _pdf_compile_sort_key(match: JobProfileMatch) -> tuple[float, int, int]:
+    priority = {"high": 3, "medium": 2, "low": 1}
+    return (
+        -float(match.final_fit_score if match.final_fit_score is not None else -1),
+        -priority.get(match.priority or "", 0),
+        match.id,
+    )

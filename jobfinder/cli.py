@@ -14,6 +14,8 @@ from jobfinder.ai.openai_client import (
 )
 from jobfinder.config import load_sources_config
 from jobfinder.cover_letter_pipeline import (
+    compile_cover_letter_pdfs_for_all_profiles,
+    compile_cover_letter_pdfs_for_profile,
     generate_cover_letters_for_all_profiles,
     generate_cover_letters_for_profile,
 )
@@ -26,6 +28,7 @@ from jobfinder.pipeline import (
     collect_serpapi_google_jobs_to_db,
     collect_serpapi_linkedin_public_to_db,
 )
+from jobfinder.pdf_compiler import LatexCompilerNotFoundError
 from jobfinder.profiles import list_profile_ids, load_profile_search_queries
 from jobfinder.query_builder import build_queries_from_search_intent, merge_manual_and_generated_queries
 from jobfinder.ranking_pipeline import rank_jobs_for_all_profiles, rank_jobs_for_profile
@@ -461,6 +464,80 @@ def cover_all(
         typer.echo(f"- {output}")
 
 
+@cover_app.command("compile-profile")
+def cover_compile_profile(
+    profile: str = typer.Option(
+        ...,
+        "--profile",
+        help="Profile ID to compile cover letters for.",
+    ),
+    compiler: str = typer.Option(
+        "pdflatex",
+        "--compiler",
+        help="LaTeX compiler command or path.",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        "-n",
+        help="Maximum existing .tex cover letters to compile.",
+    ),
+) -> None:
+    """Compile existing cover letter .tex files to PDFs for one profile."""
+    init_database()
+    try:
+        with get_session() as session:
+            summary = compile_cover_letter_pdfs_for_profile(
+                profile_id=profile,
+                session=session,
+                compiler=compiler,
+                limit=limit,
+            )
+    except LatexCompilerNotFoundError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from error
+
+    _print_pdf_compile_summary(f"Cover letter PDF compilation complete for profile: {profile}", summary)
+
+
+@cover_app.command("compile-all")
+def cover_compile_all(
+    compiler: str = typer.Option(
+        "pdflatex",
+        "--compiler",
+        help="LaTeX compiler command or path.",
+    ),
+    limit_per_profile: int | None = typer.Option(
+        None,
+        "--limit-per-profile",
+        "-n",
+        help="Maximum existing .tex cover letters to compile per profile.",
+    ),
+) -> None:
+    """Compile existing cover letter .tex files to PDFs for every profile."""
+    init_database()
+    try:
+        with get_session() as session:
+            summary = compile_cover_letter_pdfs_for_all_profiles(
+                session=session,
+                compiler=compiler,
+                limit_per_profile=limit_per_profile,
+            )
+    except LatexCompilerNotFoundError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from error
+
+    typer.echo("Cover letter PDF compilation complete for all profiles.")
+    typer.echo(f"Compiler: {summary['compiler']}")
+    typer.echo(f"Candidates: {summary['total_candidates']}")
+    typer.echo(f"Compiled: {summary['total_compiled']}")
+    typer.echo(f"Errors: {summary['total_errors']}")
+    for output in summary.get("outputs", []):
+        typer.echo(f"- {output}")
+    for error in summary.get("errors", []):
+        typer.echo(f"- {error}")
+
+
 app.add_typer(cover_app, name="cover")
 
 
@@ -675,6 +752,18 @@ def _print_cover_letter_summary(title: str, summary: dict) -> None:
     typer.echo(f"Reasoning effort: {summary.get('reasoning_effort') or 'not sent'}")
     typer.echo(f"Candidates: {summary['total_candidates']}")
     typer.echo(f"Generated: {summary['total_generated']}")
+    typer.echo(f"Errors: {summary['total_errors']}")
+    for output in summary.get("outputs", []):
+        typer.echo(f"- {output}")
+    for error in summary.get("errors", []):
+        typer.echo(f"- {error}")
+
+
+def _print_pdf_compile_summary(title: str, summary: dict) -> None:
+    typer.echo(title)
+    typer.echo(f"Compiler: {summary['compiler']}")
+    typer.echo(f"Candidates: {summary['total_candidates']}")
+    typer.echo(f"Compiled: {summary['total_compiled']}")
     typer.echo(f"Errors: {summary['total_errors']}")
     for output in summary.get("outputs", []):
         typer.echo(f"- {output}")

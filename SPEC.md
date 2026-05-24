@@ -259,6 +259,12 @@ Phase 4A generates LaTeX `.tex` cover letter files for ranked jobs only. It uses
 
 Generated `.tex` paths are stored in SQLite on the profile-specific ranking row and can appear in CSV/Markdown exports. Phase 4A does not compile PDFs.
 
+## Phase 4B Cover Letter PDF Compilation
+
+Phase 4B compiles existing cover letter `.tex` files into PDFs using a local LaTeX compiler such as `pdflatex`. It does not call OpenAI and does not generate new cover letter text.
+
+Compilation stores the generated PDF path on the profile-specific ranking row. CSV and Markdown exports should show both `.tex` and `.pdf` paths when available. Missing compilers and individual LaTeX failures should produce clean errors without deleting source `.tex` files.
+
 ## 2. Safety / Compliance Boundaries
 
 Do **not** build:
@@ -2675,6 +2681,8 @@ Build:
 - optional PDF compilation from generated `.tex` files
 - graceful behavior if LaTeX is unavailable
 - PDF path storage and export
+- no OpenAI calls during compilation
+- compile existing `.tex` files only
 
 ---
 

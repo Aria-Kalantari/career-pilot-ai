@@ -257,12 +257,34 @@ Generated `.tex` files are written under:
 outputs/YYYY-MM-DD/cover_letters/<profile_id>/
 ```
 
-PDF compilation is not part of Phase 4A.
-
 ```powershell
 python -m jobfinder cover profile --profile data_analyst --limit 3
 python -m jobfinder cover all --limit-per-profile 3
 ```
+
+## Cover Letter PDF Compilation
+
+Phase 4A generates `.tex` files. Phase 4B compiles existing `.tex` files into `.pdf` files using a local LaTeX compiler such as MiKTeX or TeX Live. No OpenAI call is required for compilation.
+
+Check that `pdflatex` is available:
+
+```powershell
+pdflatex --version
+```
+
+Compile one profile:
+
+```powershell
+python -m jobfinder cover compile-profile --profile data_analyst
+```
+
+Compile all profiles:
+
+```powershell
+python -m jobfinder cover compile-all
+```
+
+If MiKTeX prints an update warning but still produces a PDF, that is okay. PDF paths are stored in the database and shown in ranked CSV/Markdown exports.
 
 ## Export Results
 
@@ -371,6 +393,6 @@ Sample files in `examples/` are meant to be committed.
 4. Phase 2C: daily-style orchestration and run summaries - complete
 5. Phase 3A: OpenAI ranking per profile with structured outputs - complete
 6. Phase 3B: real-world ranking validation, search-intent profiles, LinkedIn quality controls, and title/company cleanup - complete
-7. Phase 4A: LaTeX cover letter `.tex` generation - current/active
-8. Phase 4B: PDF compilation - planned
+7. Phase 4A: LaTeX cover letter `.tex` generation - complete
+8. Phase 4B: PDF compilation - current/active
 9. Phase 5: scheduling, notifications, and delivery - planned

@@ -15,6 +15,7 @@ from jobfinder.db import (
     insert_job_if_new,
     make_engine,
     update_job_eligibility,
+    update_cover_letter_pdf_path,
     update_cover_letter_tex_path,
     upsert_job_profile_match,
 )
@@ -91,6 +92,32 @@ def test_ranked_exports_include_cover_letter_tex_path(
     markdown = md_path.read_text(encoding="utf-8")
     assert rows[0]["cover_letter_tex_path"] == "outputs/2026-05-24/cover_letters/example.tex"
     assert "Cover letter TEX: outputs/2026-05-24/cover_letters/example.tex" in markdown
+
+
+def test_ranked_exports_include_cover_letter_pdf_path(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    job = _insert_ranked_job(
+        session,
+        title="Data Analyst Intern",
+        url="https://example.com/jobs/1",
+        score=8.0,
+        priority="high",
+    )
+    match = session.query(JobProfileMatch).filter_by(job_id=job.id).one()
+    update_cover_letter_pdf_path(match.id, "outputs/2026-05-24/cover_letters/example.pdf", session)
+    session.commit()
+    csv_path = tmp_path / "ranked.csv"
+    md_path = tmp_path / "ranked.md"
+
+    export_jobs_to_csv(session, csv_path, profile_id="data_analyst", ranked_only=True)
+    export_top_jobs_markdown(session, md_path, profile_id="data_analyst", ranked_only=True)
+
+    rows = _read_csv(csv_path)
+    markdown = md_path.read_text(encoding="utf-8")
+    assert rows[0]["cover_letter_pdf_path"] == "outputs/2026-05-24/cover_letters/example.pdf"
+    assert "Cover letter PDF: outputs/2026-05-24/cover_letters/example.pdf" in markdown
 
 
 def test_ranked_markdown_sorts_by_score_then_priority(
