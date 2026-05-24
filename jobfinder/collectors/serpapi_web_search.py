@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_none
@@ -26,6 +27,12 @@ class SerpAPIWebSearchCollector(BaseCollector):
         self.limit_per_query = limit_per_query
         self.client = client
         self.errors: list[str] = []
+        self.quality_stats: dict[str, int] = {
+            "total_results_seen": 0,
+            "total_linkedin_results_seen": 0,
+            "total_linkedin_job_view_kept": 0,
+            "total_linkedin_non_job_pages_rejected": 0,
+        }
 
     def collect(self) -> list[dict]:
         raw_jobs: list[dict] = []
@@ -64,9 +71,16 @@ class SerpAPIWebSearchCollector(BaseCollector):
         }
 
     def _parse_result(self, result: dict[str, Any], query: str) -> dict | None:
+        self.quality_stats["total_results_seen"] += 1
         url = _clean_string(result.get("link"))
         if url is None or "linkedin.com/jobs" not in url.casefold():
             return None
+        self.quality_stats["total_linkedin_results_seen"] += 1
+
+        if not is_linkedin_job_view_url(url):
+            self.quality_stats["total_linkedin_non_job_pages_rejected"] += 1
+            return None
+        self.quality_stats["total_linkedin_job_view_kept"] += 1
 
         return {
             "title": _clean_string(result.get("title")) or "LinkedIn Job Posting",
@@ -78,6 +92,17 @@ class SerpAPIWebSearchCollector(BaseCollector):
             "source_query": query,
             "date_posted": None,
         }
+
+
+def is_linkedin_job_view_url(url: str) -> bool:
+    """Return True only for individual public LinkedIn job posting URLs."""
+    parsed = urlparse(url.strip())
+    hostname = (parsed.hostname or "").casefold()
+    path = parsed.path.casefold()
+
+    if hostname != "linkedin.com" and not hostname.endswith(".linkedin.com"):
+        return False
+    return path.startswith("/jobs/view/") and len(path) > len("/jobs/view/")
 
 
 @retry(

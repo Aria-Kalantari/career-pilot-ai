@@ -17,6 +17,7 @@ from jobfinder.db import (
 from jobfinder.filtering import evaluate_job_eligibility
 from jobfinder.normalize import normalize_job
 from jobfinder.profiles import load_profile_search_queries
+from jobfinder.query_builder import merge_manual_and_generated_queries
 
 
 MAYBE_STATUSES = {"maybe", "maybe_degree_warning", "maybe_citizenship_warning"}
@@ -32,6 +33,7 @@ def collect_serpapi_google_jobs_to_db(
     config: dict,
     session: Session,
     profile_id: str | None = None,
+    max_raw: int | None = None,
 ) -> dict[str, Any]:
     search_config = config.get("search", {})
     queries = list(search_config.get("queries") or [])
@@ -45,7 +47,7 @@ def collect_serpapi_google_jobs_to_db(
         location=_optional_string(search_config.get("location")),
         limit_per_query=int(search_config.get("limit_per_query") or 20),
     )
-    raw_jobs = _with_profile_context(collector.collect(), profile_id)
+    raw_jobs = _limit_raw_jobs(_with_profile_context(collector.collect(), profile_id), max_raw)
     summary = process_raw_jobs_to_db(raw_jobs, session)
     summary["errors"].extend(collector.errors)
     return summary
@@ -56,6 +58,7 @@ def collect_serpapi_linkedin_public_to_db(
     config: dict,
     session: Session,
     profile_id: str | None = None,
+    max_raw: int | None = None,
 ) -> dict[str, Any]:
     search_config = config.get("linkedin_public_search", {})
     queries = list(search_config.get("queries") or [])
@@ -68,9 +71,12 @@ def collect_serpapi_linkedin_public_to_db(
         country=str(search_config.get("country") or "US"),
         limit_per_query=int(search_config.get("limit_per_query") or 10),
     )
-    raw_jobs = _with_profile_context(collector.collect(), profile_id)
+    raw_jobs = _limit_raw_jobs(_with_profile_context(collector.collect(), profile_id), max_raw)
     summary = process_raw_jobs_to_db(raw_jobs, session)
     summary["errors"].extend(collector.errors)
+    quality_stats = getattr(collector, "quality_stats", None)
+    if isinstance(quality_stats, dict):
+        summary.update({key: int(value) for key, value in quality_stats.items()})
     return summary
 
 
@@ -146,7 +152,8 @@ def _count_eligibility(summary: dict[str, Any], status: str) -> None:
 
 def _profile_queries(profile_id: str, query_group: str) -> list[str]:
     profile_queries = load_profile_search_queries(profile_id)
-    queries = profile_queries.get("queries", {}).get(query_group, [])
+    merged_queries = merge_manual_and_generated_queries(profile_queries)
+    queries = merged_queries.get(query_group, [])
     if not isinstance(queries, list):
         raise ValueError(f"Profile {profile_id} search query group must be a list: {query_group}")
     return [str(query) for query in queries]
@@ -165,6 +172,14 @@ def _with_profile_context(raw_jobs: list[dict], profile_id: str | None) -> list[
             profiled_job["source_query"] = f"[profile:{profile_id}] {source_query}"
         profiled_jobs.append(profiled_job)
     return profiled_jobs
+
+
+def _limit_raw_jobs(raw_jobs: list[dict], max_raw: int | None) -> list[dict]:
+    if max_raw is None:
+        return raw_jobs
+    if max_raw < 0:
+        raise ValueError("max_raw must be greater than or equal to 0.")
+    return raw_jobs[:max_raw]
 
 
 def _optional_string(value: object) -> str | None:

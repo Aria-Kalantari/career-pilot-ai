@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from jobfinder.ai.openai_client import get_openai_client, get_rank_model
+from jobfinder.ai.openai_client import get_openai_client, get_rank_model, get_reasoning_effort
 from jobfinder.config import load_sources_config
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR
 from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
@@ -47,6 +47,8 @@ def run_profile_collection(
     rank_limit_per_profile: int = 20,
     rank_client: Any | None = None,
     rank_model: str | None = None,
+    rank_reasoning_effort: str | None = None,
+    max_raw_per_collector: int | None = None,
 ) -> dict[str, Any]:
     if profiles and all_profiles:
         raise ValueError("Use either profiles or all_profiles, not both.")
@@ -86,6 +88,7 @@ def run_profile_collection(
                 session=session,
                 include_serpapi_google_jobs=include_serpapi_google_jobs,
                 include_serpapi_linkedin_public=include_serpapi_linkedin_public,
+                max_raw_per_collector=max_raw_per_collector,
             )
         else:
             _run_profile_serpapi_collectors(
@@ -96,6 +99,7 @@ def run_profile_collection(
                 profile_ids=profile_ids,
                 include_serpapi_google_jobs=include_serpapi_google_jobs,
                 include_serpapi_linkedin_public=include_serpapi_linkedin_public,
+                max_raw_per_collector=max_raw_per_collector,
             )
 
     if rank:
@@ -105,6 +109,7 @@ def run_profile_collection(
             all_profiles=all_profiles,
             rank_client=rank_client,
             rank_model=rank_model,
+            rank_reasoning_effort=rank_reasoning_effort,
             rank_limit_per_profile=rank_limit_per_profile,
         )
 
@@ -132,16 +137,27 @@ def _run_global_serpapi_collectors(
     session: Session,
     include_serpapi_google_jobs: bool,
     include_serpapi_linkedin_public: bool,
+    max_raw_per_collector: int | None,
 ) -> None:
     if include_serpapi_google_jobs:
         _add_collector(summary, "serpapi_google_jobs")
-        google_summary = collect_serpapi_google_jobs_to_db(api_key, config, session)
+        google_summary = collect_serpapi_google_jobs_to_db(
+            api_key,
+            config,
+            session,
+            max_raw=max_raw_per_collector,
+        )
         summary["global"]["serpapi_google_jobs"] = google_summary
         _add_to_totals(summary["totals"], google_summary)
 
     if include_serpapi_linkedin_public:
         _add_collector(summary, "serpapi_linkedin_public")
-        linkedin_summary = collect_serpapi_linkedin_public_to_db(api_key, config, session)
+        linkedin_summary = collect_serpapi_linkedin_public_to_db(
+            api_key,
+            config,
+            session,
+            max_raw=max_raw_per_collector,
+        )
         summary["global"]["serpapi_linkedin_public"] = linkedin_summary
         _add_to_totals(summary["totals"], linkedin_summary)
 
@@ -155,6 +171,7 @@ def _run_profile_serpapi_collectors(
     profile_ids: list[str],
     include_serpapi_google_jobs: bool,
     include_serpapi_linkedin_public: bool,
+    max_raw_per_collector: int | None,
 ) -> None:
     for profile_id in profile_ids:
         profile_summary = summary["per_profile"].setdefault(profile_id, {})
@@ -166,6 +183,7 @@ def _run_profile_serpapi_collectors(
                 config,
                 session,
                 profile_id=profile_id,
+                max_raw=max_raw_per_collector,
             )
             profile_summary["serpapi_google_jobs"] = google_summary
             _add_to_totals(summary["totals"], google_summary)
@@ -177,6 +195,7 @@ def _run_profile_serpapi_collectors(
                 config,
                 session,
                 profile_id=profile_id,
+                max_raw=max_raw_per_collector,
             )
             profile_summary["serpapi_linkedin_public"] = linkedin_summary
             _add_to_totals(summary["totals"], linkedin_summary)
@@ -283,10 +302,12 @@ def _run_rankings(
     all_profiles: bool,
     rank_client: Any | None,
     rank_model: str | None,
+    rank_reasoning_effort: str | None,
     rank_limit_per_profile: int,
 ) -> dict[str, Any]:
     client = rank_client or get_openai_client()
     model = rank_model or get_rank_model()
+    reasoning_effort = rank_reasoning_effort or get_reasoning_effort()
 
     if all_profiles:
         return rank_jobs_for_all_profiles(
@@ -294,6 +315,7 @@ def _run_rankings(
             client=client,
             model=model,
             limit_per_profile=rank_limit_per_profile,
+            reasoning_effort=reasoning_effort,
         )
 
     profile_summaries = {
@@ -303,12 +325,14 @@ def _run_rankings(
             client=client,
             model=model,
             limit=rank_limit_per_profile,
+            reasoning_effort=reasoning_effort,
         )
         for profile_id in profile_ids
     }
 
     return {
         "model": model,
+        "reasoning_effort": reasoning_effort,
         "profiles": profile_summaries,
         "total_candidates": sum(
             profile_summary["total_candidates"] for profile_summary in profile_summaries.values()

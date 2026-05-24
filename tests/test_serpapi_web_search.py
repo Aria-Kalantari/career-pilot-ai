@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from jobfinder.collectors.serpapi_web_search import SerpAPIWebSearchCollector
+import pytest
+
+from jobfinder.collectors.serpapi_web_search import (
+    SerpAPIWebSearchCollector,
+    is_linkedin_job_view_url,
+)
 
 
 class FakeResponse:
@@ -24,7 +29,38 @@ class FakeClient:
         return FakeResponse(self.payload)
 
 
-def test_parses_organic_results_and_keeps_only_linkedin_jobs_urls() -> None:
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.linkedin.com/jobs/view/123456789",
+        "https://www.linkedin.com/jobs/view/some-role-at-company-123456789",
+        "https://linkedin.com/jobs/view/123456789",
+        "https://uk.linkedin.com/jobs/view/123456789",
+        "https://in.linkedin.com/jobs/view/some-role-at-company-123456789",
+        "https://www.linkedin.com/jobs/view/123456789?trk=public_jobs_topcard-title",
+    ],
+)
+def test_is_linkedin_job_view_url_accepts_individual_job_pages(url: str) -> None:
+    assert is_linkedin_job_view_url(url) is True
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.linkedin.com/jobs/data-analytics-intern-jobs-ohio",
+        "https://www.linkedin.com/jobs/data-intern-jobs",
+        "https://www.linkedin.com/jobs/search",
+        "https://www.linkedin.com/jobs/collections",
+        "https://www.linkedin.com/jobs",
+        "https://www.linkedin.com/jobs/",
+        "https://example.com/jobs/view/123456789",
+    ],
+)
+def test_is_linkedin_job_view_url_rejects_generic_or_non_linkedin_pages(url: str) -> None:
+    assert is_linkedin_job_view_url(url) is False
+
+
+def test_parses_organic_results_and_keeps_only_linkedin_job_view_urls() -> None:
     client = FakeClient(
         {
             "organic_results": [
@@ -38,11 +74,21 @@ def test_parses_organic_results_and_keeps_only_linkedin_jobs_urls() -> None:
                     "link": "https://example.com/jobs/123",
                     "snippet": "Not LinkedIn.",
                 },
+                {
+                    "title": "Data Analytics Intern Jobs Ohio",
+                    "link": "https://www.linkedin.com/jobs/data-analytics-intern-jobs-ohio",
+                    "snippet": "Generic LinkedIn search page.",
+                },
             ]
         }
     )
 
-    jobs = SerpAPIWebSearchCollector("key", ["site:linkedin.com/jobs"], client=client).collect()
+    collector = SerpAPIWebSearchCollector(
+        "key",
+        ["site:linkedin.com/jobs/view"],
+        client=client,
+    )
+    jobs = collector.collect()
 
     assert len(jobs) == 1
     assert jobs[0]["title"] == "Data Analyst Intern - LinkedIn"
@@ -51,8 +97,14 @@ def test_parses_organic_results_and_keeps_only_linkedin_jobs_urls() -> None:
     assert jobs[0]["url"] == "https://www.linkedin.com/jobs/view/123"
     assert jobs[0]["description"] == "Fall 2026 internship."
     assert jobs[0]["source"] == "serpapi_linkedin_public_search"
-    assert jobs[0]["source_query"] == "site:linkedin.com/jobs"
+    assert jobs[0]["source_query"] == "site:linkedin.com/jobs/view"
     assert jobs[0]["date_posted"] is None
+    assert collector.quality_stats == {
+        "total_results_seen": 3,
+        "total_linkedin_results_seen": 2,
+        "total_linkedin_job_view_kept": 1,
+        "total_linkedin_non_job_pages_rejected": 1,
+    }
 
 
 def test_missing_title_uses_default_title() -> None:

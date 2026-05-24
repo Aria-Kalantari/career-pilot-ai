@@ -34,9 +34,17 @@ def export_top_jobs_markdown(
     eligibility_statuses: list[str] | None = None,
     profile_id: str | None = None,
     ranked_only: bool = False,
+    include_skips: bool = False,
 ) -> int:
     statuses = eligibility_statuses or DEFAULT_MARKDOWN_STATUSES
-    rows = _query_top_job_rows(session, statuses, limit, profile_id, ranked_only)
+    rows = _query_top_job_rows(
+        session,
+        statuses,
+        limit,
+        profile_id,
+        ranked_only,
+        include_skips,
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     lines = [
@@ -46,8 +54,11 @@ def export_top_jobs_markdown(
         "",
     ]
 
-    for index, (job, match) in enumerate(rows, start=1):
-        lines.extend(_format_job(index, job, match))
+    if not rows:
+        lines.append("No top actionable jobs found in this run.")
+    else:
+        for index, (job, match) in enumerate(rows, start=1):
+            lines.extend(_format_job(index, job, match))
 
     output_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     return len(rows)
@@ -59,13 +70,18 @@ def _query_top_job_rows(
     limit: int,
     profile_id: str | None,
     ranked_only: bool,
+    include_skips: bool,
 ) -> list[tuple[Job, JobProfileMatch | None]]:
     if profile_id is not None:
         rows = _query_profile_rows(session, statuses, profile_id, ranked_only)
+        if ranked_only and not include_skips:
+            rows = _exclude_skip_recommendations(rows)
         rows.sort(key=_ranked_sort_key)
         return rows[:limit]
     if ranked_only:
         rows = _query_all_ranked_rows(session, statuses)
+        if not include_skips:
+            rows = _exclude_skip_recommendations(rows)
         rows.sort(key=_ranked_sort_key)
         return rows[:limit]
 
@@ -91,6 +107,16 @@ def _query_profile_rows(
         statement = statement.outerjoin(JobProfileMatch, join_condition)
     statement = statement.where(Job.eligibility_status.in_(statuses))
     return [(job, match) for job, match in session.execute(statement).all()]
+
+
+def _exclude_skip_recommendations(
+    rows: list[tuple[Job, JobProfileMatch | None]],
+) -> list[tuple[Job, JobProfileMatch | None]]:
+    return [
+        (job, match)
+        for job, match in rows
+        if match is None or (match.apply_recommendation or "").casefold() != "skip"
+    ]
 
 
 def _query_all_ranked_rows(

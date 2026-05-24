@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 from dotenv import load_dotenv
 
-from jobfinder.ai.openai_client import get_openai_client, get_rank_model
+from jobfinder.ai.openai_client import get_openai_client, get_rank_model, get_reasoning_effort
 from jobfinder.config import load_sources_config
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR, get_session, init_database
 from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
@@ -17,7 +17,8 @@ from jobfinder.pipeline import (
     collect_serpapi_google_jobs_to_db,
     collect_serpapi_linkedin_public_to_db,
 )
-from jobfinder.profiles import list_profile_ids
+from jobfinder.profiles import list_profile_ids, load_profile_search_queries
+from jobfinder.query_builder import build_queries_from_search_intent, merge_manual_and_generated_queries
 from jobfinder.ranking_pipeline import rank_jobs_for_all_profiles, rank_jobs_for_profile
 
 
@@ -69,6 +70,12 @@ def collect_serpapi_google_jobs(
         "--all-profiles",
         help="Run once for every valid profile folder.",
     ),
+    max_raw: int | None = typer.Option(
+        None,
+        "--max-raw",
+        min=0,
+        help="Maximum collected raw jobs to process after collection.",
+    ),
 ) -> None:
     """Collect public job postings from SerpAPI Google Jobs."""
     profile_ids = _profile_ids_for_collection(profile, all_profiles)
@@ -78,7 +85,12 @@ def collect_serpapi_google_jobs(
     init_database()
     with get_session() as session:
         if profile_ids is None:
-            summary = collect_serpapi_google_jobs_to_db(api_key, config, session)
+            summary = collect_serpapi_google_jobs_to_db(
+                api_key,
+                config,
+                session,
+                max_raw=max_raw,
+            )
         else:
             summaries = {
                 profile_id: collect_serpapi_google_jobs_to_db(
@@ -86,6 +98,7 @@ def collect_serpapi_google_jobs(
                     config,
                     session,
                     profile_id=profile_id,
+                    max_raw=max_raw,
                 )
                 for profile_id in profile_ids
             }
@@ -116,6 +129,12 @@ def collect_serpapi_linkedin_public(
         "--all-profiles",
         help="Run once for every valid profile folder.",
     ),
+    max_raw: int | None = typer.Option(
+        None,
+        "--max-raw",
+        min=0,
+        help="Maximum collected raw jobs to process after collection.",
+    ),
 ) -> None:
     """Collect public LinkedIn job URLs from SerpAPI Google Search results."""
     profile_ids = _profile_ids_for_collection(profile, all_profiles)
@@ -125,7 +144,12 @@ def collect_serpapi_linkedin_public(
     init_database()
     with get_session() as session:
         if profile_ids is None:
-            summary = collect_serpapi_linkedin_public_to_db(api_key, config, session)
+            summary = collect_serpapi_linkedin_public_to_db(
+                api_key,
+                config,
+                session,
+                max_raw=max_raw,
+            )
         else:
             summaries = {
                 profile_id: collect_serpapi_linkedin_public_to_db(
@@ -133,6 +157,7 @@ def collect_serpapi_linkedin_public(
                     config,
                     session,
                     profile_id=profile_id,
+                    max_raw=max_raw,
                 )
                 for profile_id in profile_ids
             }
@@ -182,6 +207,11 @@ def export_csv(
         "--ranked-only",
         help="Export only jobs with profile-specific rankings.",
     ),
+    include_skips: bool = typer.Option(
+        False,
+        "--include-skips",
+        help="When exporting ranked profile rows, include skip recommendations.",
+    ),
 ) -> None:
     """Export jobs from SQLite to CSV."""
     init_database()
@@ -194,6 +224,7 @@ def export_csv(
             eligibility_statuses=eligibility_statuses,
             profile_id=profile,
             ranked_only=ranked_only,
+            include_skips=include_skips,
         )
 
     typer.echo(f"Exported {count} jobs to {output}")
@@ -223,6 +254,11 @@ def export_top_jobs(
         "--ranked-only",
         help="Export only jobs with profile-specific rankings.",
     ),
+    include_skips: bool = typer.Option(
+        False,
+        "--include-skips",
+        help="When exporting ranked profile rows, include skip recommendations.",
+    ),
 ) -> None:
     """Export a Markdown summary of top local jobs."""
     init_database()
@@ -235,6 +271,7 @@ def export_top_jobs(
             eligibility_statuses=eligibility_statuses,
             profile_id=profile,
             ranked_only=ranked_only,
+            include_skips=include_skips,
         )
 
     typer.echo(f"Exported {count} top jobs to {output}")
@@ -252,6 +289,30 @@ def list_profiles() -> None:
         typer.echo(f"- {profile_id}")
 
 
+@profiles_app.command("preview-queries")
+def preview_profile_queries(
+    profile: str = typer.Option(
+        ...,
+        "--profile",
+        help="Profile ID to preview.",
+    ),
+) -> None:
+    """Preview manual, generated, and merged profile queries without network calls."""
+    profile_queries = load_profile_search_queries(profile)
+    manual_queries = profile_queries.get("queries", {})
+    generated_queries = build_queries_from_search_intent(profile_queries.get("search_intent", {}))
+    merged_queries = merge_manual_and_generated_queries(profile_queries)
+
+    typer.echo(f"Profile query preview: {profile}")
+    _print_query_preview_section("google_jobs", manual_queries, generated_queries, merged_queries)
+    _print_query_preview_section(
+        "linkedin_public",
+        manual_queries,
+        generated_queries,
+        merged_queries,
+    )
+
+
 app.add_typer(profiles_app, name="profiles")
 
 
@@ -266,7 +327,7 @@ def rank_profile(
 ) -> None:
     """Rank eligible jobs against one profile using OpenAI."""
     init_database()
-    client, model = _load_openai_client_and_model()
+    client, model, reasoning_effort = _load_openai_client_and_model()
     with get_session() as session:
         summary = rank_jobs_for_profile(
             profile_id=profile,
@@ -274,6 +335,7 @@ def rank_profile(
             client=client,
             model=model,
             limit=limit,
+            reasoning_effort=reasoning_effort,
         )
 
     _print_ranking_summary(f"Ranking complete for profile: {profile}", summary)
@@ -290,13 +352,14 @@ def rank_all(
 ) -> None:
     """Rank eligible jobs against every profile using OpenAI."""
     init_database()
-    client, model = _load_openai_client_and_model()
+    client, model, reasoning_effort = _load_openai_client_and_model()
     with get_session() as session:
         summary = rank_jobs_for_all_profiles(
             session=session,
             client=client,
             model=model,
             limit_per_profile=limit_per_profile,
+            reasoning_effort=reasoning_effort,
         )
 
     typer.echo("Ranking complete for all profiles.")
@@ -355,6 +418,12 @@ def run_daily(
         "--rank-limit-per-profile",
         help="Maximum jobs to rank per profile.",
     ),
+    max_raw_per_collector: int | None = typer.Option(
+        None,
+        "--max-raw-per-collector",
+        min=0,
+        help="Maximum raw jobs to process per collector after collection.",
+    ),
 ) -> None:
     """Collect, dedupe, filter, and export local daily-style outputs."""
     if profile and all_profiles:
@@ -367,7 +436,9 @@ def run_daily(
     rank_client = None
     rank_model = None
     if rank:
-        rank_client, rank_model = _load_openai_client_and_model()
+        rank_client, rank_model, rank_reasoning_effort = _load_openai_client_and_model()
+    else:
+        rank_reasoning_effort = None
 
     init_database()
     with get_session() as session:
@@ -385,6 +456,8 @@ def run_daily(
             rank_limit_per_profile=rank_limit_per_profile,
             rank_client=rank_client,
             rank_model=rank_model,
+            rank_reasoning_effort=rank_reasoning_effort,
+            max_raw_per_collector=max_raw_per_collector,
         )
 
     _print_run_summary(summary)
@@ -406,9 +479,9 @@ def _load_serpapi_api_key() -> str:
     return api_key
 
 
-def _load_openai_client_and_model() -> tuple[object, str]:
+def _load_openai_client_and_model() -> tuple[object, str, str]:
     try:
-        return get_openai_client(), get_rank_model()
+        return get_openai_client(), get_rank_model(), get_reasoning_effort()
     except RuntimeError as error:
         typer.echo(str(error))
         raise typer.Exit(code=1) from error
@@ -429,6 +502,13 @@ def _print_summary_counts(summary: dict) -> None:
     typer.echo(f"Maybe: {summary['total_maybe']}")
     typer.echo(f"Skipped: {summary['total_skipped']}")
     typer.echo(f"Errors: {len(summary['errors'])}")
+    if "total_results_seen" in summary:
+        typer.echo(f"Search results seen: {summary['total_results_seen']}")
+        typer.echo(f"LinkedIn job-view URLs kept: {summary['total_linkedin_job_view_kept']}")
+        typer.echo(
+            "LinkedIn non-job pages rejected: "
+            f"{summary['total_linkedin_non_job_pages_rejected']}"
+        )
     for error in summary["errors"]:
         typer.echo(f"- {error}")
 
@@ -470,6 +550,7 @@ def _print_run_summary(summary: dict) -> None:
         ranking = summary["ranking"]
         typer.echo("Ranking:")
         typer.echo(f"- Model: {ranking.get('model')}")
+        typer.echo(f"- Reasoning effort: {ranking.get('reasoning_effort') or 'not sent'}")
         typer.echo(f"- Ranked: {ranking.get('total_ranked', 0)}")
         typer.echo(f"- Cached/skipped: {ranking.get('total_skipped_cached', 0)}")
         typer.echo(f"- Errors: {ranking.get('total_errors', 0)}")
@@ -478,12 +559,38 @@ def _print_run_summary(summary: dict) -> None:
 def _print_ranking_summary(title: str, summary: dict) -> None:
     typer.echo(title)
     typer.echo(f"Model: {summary['model']}")
+    typer.echo(f"Reasoning effort: {summary.get('reasoning_effort') or 'not sent'}")
     typer.echo(f"Candidates: {summary['total_candidates']}")
     typer.echo(f"Ranked: {summary['total_ranked']}")
     typer.echo(f"Cached/skipped: {summary['total_skipped_cached']}")
     typer.echo(f"Errors: {summary['total_errors']}")
     for error in summary["errors"]:
         typer.echo(f"- {error}")
+
+
+def _print_query_preview_section(
+    source_name: str,
+    manual_queries: dict,
+    generated_queries: dict[str, list[str]],
+    merged_queries: dict[str, list[str]],
+) -> None:
+    typer.echo("")
+    typer.echo(f"Manual {source_name} queries:")
+    _print_query_list(manual_queries.get(source_name, []))
+    typer.echo("")
+    typer.echo(f"Generated {source_name} queries:")
+    _print_query_list(generated_queries.get(source_name, []))
+    typer.echo("")
+    typer.echo(f"Final merged {source_name} queries:")
+    _print_query_list(merged_queries.get(source_name, []))
+
+
+def _print_query_list(queries: object) -> None:
+    if not isinstance(queries, list) or not queries:
+        typer.echo("- none")
+        return
+    for query in queries:
+        typer.echo(f"- {query}")
 
 
 def _profile_ids_for_collection(profile: str | None, all_profiles: bool) -> list[str] | None:

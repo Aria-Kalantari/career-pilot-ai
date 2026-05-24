@@ -62,8 +62,16 @@ def export_jobs_to_csv(
     eligibility_statuses: list[str] | None = None,
     profile_id: str | None = None,
     ranked_only: bool = False,
+    include_skips: bool = False,
 ) -> int:
-    rows = _query_job_rows(session, only_new, eligibility_statuses, profile_id, ranked_only)
+    rows = _query_job_rows(
+        session,
+        only_new,
+        eligibility_statuses,
+        profile_id,
+        ranked_only,
+        include_skips,
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     with output_path.open("w", encoding="utf-8", newline="") as csv_file:
@@ -86,6 +94,7 @@ def _query_job_rows(
     eligibility_statuses: list[str] | None,
     profile_id: str | None,
     ranked_only: bool,
+    include_skips: bool,
 ) -> list[tuple[Job, JobProfileMatch | None]]:
     if profile_id is not None:
         return _query_profile_job_rows(
@@ -94,9 +103,10 @@ def _query_job_rows(
             eligibility_statuses,
             profile_id,
             ranked_only,
+            include_skips,
         )
     if ranked_only:
-        return _query_all_ranked_job_rows(session, only_new, eligibility_statuses)
+        return _query_all_ranked_job_rows(session, only_new, eligibility_statuses, include_skips)
 
     statement = select(Job)
     if only_new:
@@ -111,6 +121,7 @@ def _query_all_ranked_job_rows(
     session: Session,
     only_new: bool,
     eligibility_statuses: list[str] | None,
+    include_skips: bool,
 ) -> list[tuple[Job, JobProfileMatch | None]]:
     statement = select(Job, JobProfileMatch).join(JobProfileMatch, JobProfileMatch.job_id == Job.id)
     if only_new:
@@ -119,6 +130,8 @@ def _query_all_ranked_job_rows(
         statement = statement.where(Job.eligibility_status.in_(eligibility_statuses))
 
     rows = [(job, match) for job, match in session.execute(statement).all()]
+    if not include_skips:
+        rows = _exclude_skip_recommendations(rows)
     rows.sort(key=_profile_sort_key)
     return rows
 
@@ -129,6 +142,7 @@ def _query_profile_job_rows(
     eligibility_statuses: list[str] | None,
     profile_id: str,
     ranked_only: bool,
+    include_skips: bool,
 ) -> list[tuple[Job, JobProfileMatch | None]]:
     join_condition = and_(
         JobProfileMatch.job_id == Job.id,
@@ -146,8 +160,20 @@ def _query_profile_job_rows(
         statement = statement.where(Job.eligibility_status.in_(eligibility_statuses))
 
     rows = [(job, match) for job, match in session.execute(statement).all()]
+    if ranked_only and not include_skips:
+        rows = _exclude_skip_recommendations(rows)
     rows.sort(key=_profile_sort_key)
     return rows
+
+
+def _exclude_skip_recommendations(
+    rows: list[tuple[Job, JobProfileMatch | None]],
+) -> list[tuple[Job, JobProfileMatch | None]]:
+    return [
+        (job, match)
+        for job, match in rows
+        if match is None or (match.apply_recommendation or "").casefold() != "skip"
+    ]
 
 
 def _profile_sort_key(row: tuple[Job, JobProfileMatch | None]) -> tuple[int, float, int, float, int]:

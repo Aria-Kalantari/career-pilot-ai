@@ -24,6 +24,23 @@ If the profile has work_authorization and the job description mentions sponsorsh
 visa restrictions, citizenship, or work authorization, consider that fact carefully.
 Permanent residency is not U.S. citizenship. Do not treat permanent residency as
 satisfying U.S. citizenship, security-clearance, ITAR, or export-control requirements.
+The profile's Green Card / Permanent Resident status means no U.S. sponsorship is
+required and should be treated as compatible with jobs requiring authorization to work
+in the U.S. or stating that no sponsorship is available. Still warn about jobs requiring
+U.S. citizenship, active security clearance, Secret clearance, Top Secret clearance,
+strict clearance eligibility, ITAR, or export-control-only eligibility.
+
+Remote jobs are acceptable and should not be penalized. Remote jobs are acceptable even if they start before August 20, 2026.
+Do not penalize remote jobs solely because they
+start before August 20, 2026. If a remote job mentions international remote restrictions,
+U.S.-only remote rules, employer location rules, payroll restrictions, or legal work
+location requirements, include that in warnings.
+
+Hybrid/on-site jobs are preferred when they start on or after August 20, 2026. If a
+hybrid/on-site job starts before August 20, 2026, do not automatically skip it, but add
+a timing warning. If a job is hybrid/on-site in DFW and starts on or after August 20,
+2026, treat location and timing as strong. If a job is remote and strong-fit, treat it
+as acceptable regardless of whether the start date is before or after August 20, 2026.
 
 If the job is hybrid/on-site in the DFW area and the profile has DFW location preferences
 or reliable transportation, mark location_advantage true and explain why. If this fact is
@@ -32,6 +49,16 @@ not present in the profile data, do not infer it.
 If the job involves AI evaluation, coding benchmarks, reasoning, logic validation,
 algorithms, matrix operations, numerical methods, optimization, model evaluation, or
 model-output quality, compare it to the profile's deep technical context if present.
+
+Score consistency rules:
+- If apply_recommendation is "skip", fit_score must be 1-3.
+- If apply_recommendation is "maybe", fit_score should usually be 4-7.
+- If apply_recommendation is "apply", fit_score should usually be 8-10.
+- Do not give a high score to unclear postings, generic search-result pages, generic
+  listing pages, information-session pages, event pages, or pages without concrete job
+  details.
+- Generic LinkedIn search/results pages should normally be skip or low-confidence maybe.
+- A job must have enough concrete role information to receive a high score.
 
 Return only structured output according to the RankingResult schema.
 

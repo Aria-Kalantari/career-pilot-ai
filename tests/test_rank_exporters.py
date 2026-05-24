@@ -112,6 +112,98 @@ def test_ranked_markdown_sorts_by_score_then_priority(
     assert "Warnings: Check timing" in content
 
 
+def test_ranked_markdown_excludes_skip_recommendations_by_default(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    _insert_ranked_job(
+        session,
+        title="Actionable Data Analyst Intern",
+        url="https://example.com/jobs/1",
+        score=8.0,
+        priority="high",
+        recommendation="apply",
+    )
+    _insert_ranked_job(
+        session,
+        title="Skipped Generic LinkedIn Result",
+        url="https://example.com/jobs/2",
+        score=10.0,
+        priority="low",
+        recommendation="skip",
+    )
+    session.commit()
+    output_path = tmp_path / "ranked.md"
+
+    count = export_top_jobs_markdown(
+        session,
+        output_path,
+        profile_id="data_analyst",
+        ranked_only=True,
+    )
+
+    content = output_path.read_text(encoding="utf-8")
+    assert count == 1
+    assert "Actionable Data Analyst Intern" in content
+    assert "Skipped Generic LinkedIn Result" not in content
+
+
+def test_ranked_markdown_can_include_skip_recommendations(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    _insert_ranked_job(
+        session,
+        title="Skipped Generic LinkedIn Result",
+        url="https://example.com/jobs/1",
+        score=10.0,
+        priority="low",
+        recommendation="skip",
+    )
+    session.commit()
+    output_path = tmp_path / "ranked.md"
+
+    count = export_top_jobs_markdown(
+        session,
+        output_path,
+        profile_id="data_analyst",
+        ranked_only=True,
+        include_skips=True,
+    )
+
+    content = output_path.read_text(encoding="utf-8")
+    assert count == 1
+    assert "Skipped Generic LinkedIn Result" in content
+    assert "Recommendation: skip" in content
+
+
+def test_ranked_markdown_writes_placeholder_when_all_ranked_jobs_are_skipped(
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    _insert_ranked_job(
+        session,
+        title="Skipped Generic LinkedIn Result",
+        url="https://example.com/jobs/1",
+        score=10.0,
+        priority="low",
+        recommendation="skip",
+    )
+    session.commit()
+    output_path = tmp_path / "ranked.md"
+
+    count = export_top_jobs_markdown(
+        session,
+        output_path,
+        profile_id="data_analyst",
+        ranked_only=True,
+    )
+
+    content = output_path.read_text(encoding="utf-8")
+    assert count == 0
+    assert "No top actionable jobs found in this run." in content
+
+
 def _insert_ranked_job(
     session: Session,
     *,
@@ -119,6 +211,7 @@ def _insert_ranked_job(
     url: str,
     score: float,
     priority: str,
+    recommendation: str = "apply",
 ) -> Job:
     job = _insert_job(session, title=title, url=url)
     upsert_job_profile_match(
@@ -128,7 +221,7 @@ def _insert_ranked_job(
         description_hash=description_hash_for_job(job),
         ranking={
             "fit_score": score,
-            "apply_recommendation": "apply",
+            "apply_recommendation": recommendation,
             "priority": priority,
             "fit_reason": "Strong match.",
             "matched_skills": ["SQL", "Python"],

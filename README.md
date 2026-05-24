@@ -121,6 +121,20 @@ python -m jobfinder collect serpapi-google-jobs
 python -m jobfinder collect serpapi-linkedin-public
 ```
 
+## LinkedIn Public Search Quality Control
+
+The app does not scrape LinkedIn. It uses SerpAPI Google Search to discover public LinkedIn URLs, then keeps only individual job posting URLs that match `linkedin.com/jobs/view/`.
+
+Generic LinkedIn job-search pages such as `linkedin.com/jobs/search`, `linkedin.com/jobs/data-intern-jobs`, and location/category result pages are rejected before normalization. If a remaining LinkedIn result is still vague or incomplete, OpenAI ranking should score it low, maybe, or skip instead of treating it as a top job.
+
+LinkedIn public-search queries should use:
+
+```text
+site:linkedin.com/jobs/view
+```
+
+instead of the broader `site:linkedin.com/jobs`.
+
 ## Multi-Profile Searches
 
 Profiles live in:
@@ -146,6 +160,38 @@ python -m jobfinder profiles list
 python -m jobfinder collect serpapi-google-jobs --profile data_analyst
 python -m jobfinder collect serpapi-linkedin-public --profile ml_ai_eval
 python -m jobfinder collect serpapi-google-jobs --all-profiles
+```
+
+## Editing Job Type, Remote Preference, and Start Date
+
+Each profile has an editable search file:
+
+```text
+profile/<profile_id>/search_queries.yaml
+```
+
+You can modify these blocks without changing code:
+
+- `employment_types`
+- `work_arrangements`
+- `availability.hybrid_onsite_start_date_from`
+- `availability.remote_before_start_date_ok`
+- `availability.acceptable_start_terms`
+- `locations`
+- `role_groups`
+- `required_or_preferred_keywords`
+- `excluded_keywords`
+
+To search remote jobs, add `remote` under `work_arrangements` and `Remote` under `locations`. To include remote jobs before the hybrid/on-site start date, set `remote_before_start_date_ok: true`. To search part-time jobs, add `part-time` under `employment_types`.
+
+The current default hybrid/on-site start date is August 20, 2026. Change `availability.hybrid_onsite_start_date_from` and `availability.acceptable_start_terms` if that date changes.
+
+Current profiles mark work authorization as Permanent Resident / Green Card / no U.S. sponsorship required. Green Card status should not be treated as U.S. citizenship for clearance-only or U.S.-citizenship-only roles.
+
+Preview manual, generated, and final merged profile queries with:
+
+```powershell
+python -m jobfinder profiles preview-queries --profile data_analyst
 ```
 
 ## Daily-Style Run Command
@@ -182,9 +228,16 @@ Ranking compares eligible/maybe jobs against a specific saved profile/resume. It
 ```text
 OPENAI_API_KEY=your_key_here
 OPENAI_RANK_MODEL=
+OPENAI_REASONING_EFFORT=medium
 ```
 
-If `OPENAI_RANK_MODEL` is blank, the code uses the single default ranking model constant. Ranking uses structured output, stores results in `job_profile_matches`, and does not generate cover letters yet.
+If `OPENAI_RANK_MODEL` is blank, the code uses the single default ranking model constant, `gpt-4o-mini`. If `OPENAI_REASONING_EFFORT` is blank, it defaults to `medium`; allowed values are `minimal`, `low`, `medium`, and `high`.
+
+Reasoning effort is sent only when the selected ranking model and SDK call support it. The default `gpt-4o-mini` ranking model does not receive this parameter. If OpenAI rejects reasoning effort for a selected model, the app fails cleanly with a message telling you to choose a reasoning-capable model or change the setting.
+
+Ranking uses structured output, stores results in `job_profile_matches`, and does not generate cover letters yet.
+
+The app stores the model's original score as `base_fit_score` and the consistency-checked score as `final_fit_score`. Skipped recommendations are capped to a low final score and are excluded from Top Jobs exports by default.
 
 ```powershell
 python -m jobfinder rank profile --profile data_analyst --limit 20
@@ -207,6 +260,26 @@ Outputs:
 outputs/latest/jobs.csv
 outputs/latest/top_jobs.md
 ```
+
+For ranked profile exports, skipped recommendations are hidden from top jobs by default:
+
+```powershell
+python -m jobfinder export top-jobs --profile data_analyst --ranked-only
+```
+
+To inspect skipped ranked jobs too:
+
+```powershell
+python -m jobfinder export top-jobs --profile data_analyst --ranked-only --include-skips
+```
+
+If PowerShell cannot open the CSV with `start outputs\latest\jobs.csv`, use:
+
+```powershell
+notepad outputs\latest\jobs.csv
+```
+
+or open the file manually in Excel.
 
 ## Run Tests
 

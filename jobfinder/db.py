@@ -528,9 +528,11 @@ def upsert_job_profile_match(
     )
 
     response_json = json.dumps(ranking, ensure_ascii=False, sort_keys=True, default=str)
+    base_fit_score = ranking.get("base_fit_score", ranking.get("fit_score"))
+    final_fit_score = ranking.get("final_fit_score", ranking.get("fit_score"))
     updates = {
-        "base_fit_score": _optional_float(ranking.get("fit_score")),
-        "final_fit_score": _optional_float(ranking.get("fit_score")),
+        "base_fit_score": _optional_float(base_fit_score),
+        "final_fit_score": _optional_float(final_fit_score),
         "apply_recommendation": _optional_string(ranking.get("apply_recommendation")),
         "priority": _optional_string(ranking.get("priority")),
         "fit_reason": _optional_string(ranking.get("fit_reason")),

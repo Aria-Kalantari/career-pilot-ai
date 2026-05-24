@@ -114,7 +114,10 @@ def test_linkedin_pipeline_with_profile_uses_profile_queries(
     )
     session.commit()
 
-    assert FakeLinkedInCollector.last_queries[0] == 'site:linkedin.com/jobs "AI Evaluation" "Intern"'
+    assert (
+        FakeLinkedInCollector.last_queries[0]
+        == 'site:linkedin.com/jobs/view "AI Evaluation" "Intern"'
+    )
     assert summary["total_new_inserted"] == 1
     raw_job = session.scalar(select(RawJob))
     assert raw_job is not None
@@ -173,3 +176,21 @@ def test_global_config_pipeline_still_works_with_profile_id_none(
     assert raw_job is not None
     assert raw_job.profile_id is None
     assert session.scalar(select(func.count()).select_from(JobProfileSource)) == 0
+
+
+def test_profile_pipeline_merges_manual_and_generated_queries(
+    monkeypatch: pytest.MonkeyPatch,
+    session: Session,
+) -> None:
+    monkeypatch.setattr("jobfinder.pipeline.SerpAPIGoogleJobsCollector", FakeGoogleJobsCollector)
+
+    collect_serpapi_google_jobs_to_db(
+        "key",
+        {"search": {"queries": ["global query"], "limit_per_query": 20}},
+        session,
+        profile_id="data_analyst",
+    )
+
+    assert FakeGoogleJobsCollector.last_queries[0] == '"Fall 2026" "Data Analyst Intern" SQL'
+    assert any('"Remote" "Data Analyst Intern"' in query for query in FakeGoogleJobsCollector.last_queries)
+    assert len(FakeGoogleJobsCollector.last_queries) <= 25

@@ -81,7 +81,7 @@ def test_orchestrator_all_profiles_uses_available_profiles(
     monkeypatch.setattr("jobfinder.run_summary.OUTPUTS_DIR", tmp_path / "outputs")
     monkeypatch.setattr(
         "jobfinder.orchestrator.collect_serpapi_google_jobs_to_db",
-        lambda _api_key, _config, _session, profile_id=None: (
+        lambda _api_key, _config, _session, profile_id=None, max_raw=None: (
             seen_profiles.append(profile_id) or _summary()
         ),
     )
@@ -109,7 +109,7 @@ def test_orchestrator_profile_list_runs_only_selected_profiles(
     monkeypatch.setattr("jobfinder.run_summary.OUTPUTS_DIR", tmp_path / "outputs")
     monkeypatch.setattr(
         "jobfinder.orchestrator.collect_serpapi_google_jobs_to_db",
-        lambda _api_key, _config, _session, profile_id=None: (
+        lambda _api_key, _config, _session, profile_id=None, max_raw=None: (
             seen_profiles.append(profile_id) or _summary(raw_found=1, new=1, eligible=1)
         ),
     )

@@ -4,7 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from jobfinder.ai.ranker import RankingError, description_hash_for_job, rank_job_for_profile
+from jobfinder.ai.ranker import (
+    RankingError,
+    description_hash_for_job,
+    normalize_ranking_consistency,
+    rank_job_for_profile,
+)
 from jobfinder.ai.schemas import RankingResult
 
 
@@ -17,6 +22,52 @@ def test_ranker_parses_mocked_structured_output() -> None:
     assert ranking["fit_score"] == 8.5
     assert ranking["apply_recommendation"] == "apply"
     assert ranking["priority"] == "high"
+
+
+def test_ranker_omits_reasoning_effort_for_default_non_reasoning_model() -> None:
+    job = _job()
+    captured: dict = {}
+    client = _capturing_fake_client(_ranking_result(), captured)
+
+    rank_job_for_profile(
+        job,
+        {"profile_id": "data_analyst"},
+        client,
+        "gpt-4o-mini",
+        reasoning_effort="medium",
+    )
+
+    assert "reasoning_effort" not in captured
+
+
+def test_ranker_sends_reasoning_effort_for_reasoning_model() -> None:
+    job = _job()
+    captured: dict = {}
+    client = _capturing_fake_client(_ranking_result(), captured)
+
+    rank_job_for_profile(
+        job,
+        {"profile_id": "data_analyst"},
+        client,
+        "o3-mini",
+        reasoning_effort="high",
+    )
+
+    assert captured["reasoning_effort"] == "high"
+
+
+def test_ranker_reasoning_effort_rejection_is_helpful() -> None:
+    job = _job()
+    client = _rejecting_reasoning_client()
+
+    with pytest.raises(RankingError, match="OpenAI rejected OPENAI_REASONING_EFFORT"):
+        rank_job_for_profile(
+            job,
+            {"profile_id": "data_analyst"},
+            client,
+            "o3-mini",
+            reasoning_effort="medium",
+        )
 
 
 def test_ranker_raises_clean_error_on_bad_output() -> None:
@@ -36,11 +87,105 @@ def test_description_hash_for_job_is_stable_and_uses_job_fields() -> None:
     assert first != changed
 
 
+def test_skip_recommendation_with_high_score_is_normalized() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 10.0,
+            "apply_recommendation": "skip",
+            "priority": "high",
+            "warnings": [],
+        }
+    )
+
+    assert ranking["base_fit_score"] == 10.0
+    assert ranking["final_fit_score"] <= 3.0
+    assert ranking["priority"] == "low"
+    assert "Score normalized for consistency with recommendation." in ranking["warnings"]
+
+
+def test_maybe_recommendation_with_high_score_is_normalized() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 9.0,
+            "apply_recommendation": "maybe",
+            "priority": "high",
+            "warnings": [],
+        }
+    )
+
+    assert ranking["base_fit_score"] == 9.0
+    assert ranking["final_fit_score"] <= 7.0
+    assert ranking["priority"] == "medium"
+    assert "Score normalized for consistency with recommendation." in ranking["warnings"]
+
+
+def test_apply_recommendation_remains_unchanged_when_consistent() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 8.5,
+            "apply_recommendation": "apply",
+            "priority": "high",
+            "warnings": [],
+        }
+    )
+
+    assert ranking["base_fit_score"] == 8.5
+    assert ranking["final_fit_score"] == 8.5
+    assert ranking["priority"] == "high"
+    assert ranking["warnings"] == []
+
+
+def test_normalization_handles_missing_or_none_warnings() -> None:
+    missing_warnings = normalize_ranking_consistency(
+        {
+            "fit_score": 10.0,
+            "apply_recommendation": "skip",
+            "priority": "medium",
+        }
+    )
+    none_warnings = normalize_ranking_consistency(
+        {
+            "fit_score": 9.0,
+            "apply_recommendation": "maybe",
+            "priority": "high",
+            "warnings": None,
+        }
+    )
+
+    assert missing_warnings["warnings"] == [
+        "Score normalized for consistency with recommendation."
+    ]
+    assert none_warnings["warnings"] == ["Score normalized for consistency with recommendation."]
+
+
 def _fake_client(parsed: object):
     completion = SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(parsed=parsed, content=None))]
     )
     parse = lambda **_kwargs: completion
+    return SimpleNamespace(
+        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
+    )
+
+
+def _capturing_fake_client(parsed: object, captured: dict):
+    completion = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(parsed=parsed, content=None))]
+    )
+
+    def parse(**kwargs):
+        captured.update(kwargs)
+        return completion
+
+    return SimpleNamespace(
+        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
+    )
+
+
+def _rejecting_reasoning_client():
+    def parse(**_kwargs):
+        raise TypeError("unexpected keyword argument 'reasoning_effort'")
+
     return SimpleNamespace(
         beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
     )

@@ -196,6 +196,8 @@ Ranking behavior:
 - Store results in `job_profile_matches`, not directly on the globally deduped `jobs` row.
 - Preserve global job deduplication while allowing different profiles to score the same job differently.
 - Export ranked CSV and Markdown views with `--profile` and `--ranked-only`.
+- Preserve the model's original score as `base_fit_score`, store any consistency-adjusted score as `final_fit_score`, and prevent skipped recommendations from appearing as high-scoring top jobs.
+- By default, ranked Top Jobs exports should exclude `apply_recommendation = "skip"` unless the user explicitly asks to include skipped results.
 
 The ranking schema should include:
 
@@ -220,6 +222,30 @@ python -m jobfinder run daily --all-profiles --rank
 ```
 
 Do not generate cover letters in Phase 3A. LaTeX cover letters are a later phase.
+
+## Search Intent Layer
+
+Each profile has an editable search intent block in:
+
+```text
+profile/<profile_id>/search_queries.yaml
+```
+
+`search_intent` controls:
+
+- employment type
+- work arrangement
+- availability and start date
+- locations
+- role groups
+- required or preferred keywords
+- excluded keywords
+
+Users can change these fields without code changes. The system keeps manually written queries and also builds deterministic extra queries from `search_intent`, then merges and deduplicates them.
+
+Remote jobs are supported. Remote jobs can be included even before the hybrid/on-site availability date. The current default hybrid/on-site start date is August 20, 2026.
+
+Work authorization is represented in `resume_data.json`. Green Card / Permanent Resident status means no U.S. sponsorship is required. Green Card status must not be treated as U.S. citizenship, and roles requiring U.S. citizenship, active security clearance, Secret or Top Secret clearance, ITAR, export-control-only eligibility, or strict clearance eligibility should still be flagged.
 
 ## 2. Safety / Compliance Boundaries
 
@@ -465,11 +491,11 @@ search:
     - '"Coding Benchmark" "Intern"'
     - '"Model Evaluation" "Intern"'
     - '"LLM Evaluation" "Intern"'
-    - 'site:linkedin.com/jobs "Fall 2026" "Data Analyst Intern"'
-    - 'site:linkedin.com/jobs "Data Analytics Intern" "September" "December"'
-    - 'site:linkedin.com/jobs "Analytics Co-op" "Fall 2026"'
-    - 'site:linkedin.com/jobs "AI Evaluation" "Intern"'
-    - 'site:linkedin.com/jobs "Coding Benchmark" "Intern"'
+    - 'site:linkedin.com/jobs/view "Fall 2026" "Data Analyst Intern"'
+    - 'site:linkedin.com/jobs/view "Data Analytics Intern" "September" "December"'
+    - 'site:linkedin.com/jobs/view "Analytics Co-op" "Fall 2026"'
+    - 'site:linkedin.com/jobs/view "AI Evaluation" "Intern"'
+    - 'site:linkedin.com/jobs/view "Coding Benchmark" "Intern"'
 
 greenhouse_boards:
   # Add company board tokens here later.
@@ -548,16 +574,25 @@ Purpose: Search public web results for LinkedIn job pages without logging into L
 Queries:
 
 ```text
-site:linkedin.com/jobs "Fall 2026" "Data Analyst Intern"
-site:linkedin.com/jobs "Data Analytics Intern" "September" "December"
-site:linkedin.com/jobs "Business Intelligence Intern" "Fall 2026"
-site:linkedin.com/jobs "Analytics Co-op" "Fall 2026"
-site:linkedin.com/jobs "AI Evaluation" "Intern"
-site:linkedin.com/jobs "Coding Benchmark" "Intern"
-site:linkedin.com/jobs "Model Evaluation" "Intern"
+site:linkedin.com/jobs/view "Fall 2026" "Data Analyst Intern"
+site:linkedin.com/jobs/view "Data Analytics Intern" "September" "December"
+site:linkedin.com/jobs/view "Business Intelligence Intern" "Fall 2026"
+site:linkedin.com/jobs/view "Analytics Co-op" "Fall 2026"
+site:linkedin.com/jobs/view "AI Evaluation" "Intern"
+site:linkedin.com/jobs/view "Coding Benchmark" "Intern"
+site:linkedin.com/jobs/view "Model Evaluation" "Intern"
 ```
 
 This collector should save LinkedIn URLs and metadata from search results. If the full description is not available, store the title/snippet and use the URL for manual review or follow the company ATS link if available.
+
+Quality-control rule:
+
+- Do not log into LinkedIn.
+- Do not fetch or scrape LinkedIn pages.
+- Only accept individual public job posting URLs under `linkedin.com/jobs/view/`.
+- Reject generic LinkedIn job-search, category, collection, and listing pages such as `linkedin.com/jobs/search`, `linkedin.com/jobs/data-intern-jobs`, and `linkedin.com/jobs/data-analytics-intern-jobs-ohio`.
+- Run summaries may include source-quality counters for how many LinkedIn search results were seen, kept as job-view URLs, or rejected as non-job pages.
+- Ranking should not give high scores to vague generic result pages, information-session pages, event pages, or postings without concrete job details.
 
 Do not log into LinkedIn.
 
@@ -2711,7 +2746,7 @@ If a job was seen before, update last_seen_at and add/update job_sources but do 
 
 Collectors:
 1. SerpAPI Google Jobs collector
-2. SerpAPI web search collector for public LinkedIn job URLs, using site:linkedin.com/jobs queries
+2. SerpAPI web search collector for public LinkedIn job URLs, using site:linkedin.com/jobs/view queries
 3. Greenhouse public job board collector
 4. Lever public postings collector
 5. Manual URL collector from data/manual_job_urls.txt
