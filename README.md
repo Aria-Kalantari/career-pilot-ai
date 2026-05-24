@@ -348,10 +348,11 @@ Sample files in `examples/` are meant to be committed.
 
 ## Roadmap
 
-1. Phase 1: local CSV ingestion/export
-2. Phase 2A: SerpAPI public search collectors
-3. Phase 2B: multi-profile search infrastructure
-4. Phase 2C: daily-style orchestration command
-5. Phase 3A: OpenAI ranking per profile
-6. Phase 4: LaTeX cover letters
-7. Phase 5: scheduling, Google Sheets, and notifications
+1. Phase 1: local CSV ingestion, SQLite database, normalization, filtering, and exports - complete
+2. Phase 2A: SerpAPI Google Jobs and public LinkedIn discovery - complete
+3. Phase 2B: multi-profile search infrastructure - complete
+4. Phase 2C: daily-style orchestration and run summaries - complete
+5. Phase 3A: OpenAI ranking per profile with structured outputs - complete
+6. Phase 3B: real-world ranking validation, search-intent profiles, LinkedIn quality controls, and title/company cleanup - current/active
+7. Phase 4: LaTeX cover letter generation - planned
+8. Phase 5: scheduling, notifications, and delivery - planned

@@ -96,6 +96,9 @@ Daily-style orchestration command
 Phase 3A:
 OpenAI ranking per profile with Structured Outputs
 
+Phase 3B:
+Real profile content, editable search intent, ranking validation, and LinkedIn quality cleanup
+
 Phase 4:
 LaTeX cover letters
 
@@ -2607,6 +2610,29 @@ Goal:
 
 ```bash
 python -m jobfinder run daily --all-profiles --rank
+```
+
+---
+
+### Phase 3B - Real-World Ranking Validation and Quality Cleanup
+
+Build:
+
+- real profile content for saved profiles
+- editable `search_intent` blocks for job type, remote preference, start date, locations, and keywords
+- remote/start-date/work-authorization rules, including Green Card/no-sponsorship handling without treating permanent residency as U.S. citizenship
+- LinkedIn public `/jobs/view/` filtering
+- ranking consistency normalization so skipped jobs cannot keep top final scores
+- LinkedIn public title/company cleanup from SerpAPI result titles and URLs
+
+No cover letters yet.
+
+Goal:
+
+```bash
+python -m jobfinder profiles preview-queries --profile data_analyst
+python -m jobfinder collect serpapi-linkedin-public --profile data_analyst --max-raw 25
+python -m jobfinder export top-jobs --profile data_analyst --ranked-only
 ```
 
 ---
