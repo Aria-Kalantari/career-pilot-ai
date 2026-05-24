@@ -247,6 +247,23 @@ python -m jobfinder export csv --profile data_analyst --ranked-only
 python -m jobfinder run daily --all-profiles --rank
 ```
 
+## LaTeX Cover Letter Generation
+
+Cover letters are generated only for ranked jobs. The app asks OpenAI for structured cover letter content, then Python wraps that content in a safe LaTeX template and escapes LaTeX special characters. The model does not write raw LaTeX.
+
+Generated `.tex` files are written under:
+
+```text
+outputs/YYYY-MM-DD/cover_letters/<profile_id>/
+```
+
+PDF compilation is not part of Phase 4A.
+
+```powershell
+python -m jobfinder cover profile --profile data_analyst --limit 3
+python -m jobfinder cover all --limit-per-profile 3
+```
+
 ## Export Results
 
 ```powershell
@@ -353,6 +370,7 @@ Sample files in `examples/` are meant to be committed.
 3. Phase 2B: multi-profile search infrastructure - complete
 4. Phase 2C: daily-style orchestration and run summaries - complete
 5. Phase 3A: OpenAI ranking per profile with structured outputs - complete
-6. Phase 3B: real-world ranking validation, search-intent profiles, LinkedIn quality controls, and title/company cleanup - current/active
-7. Phase 4: LaTeX cover letter generation - planned
-8. Phase 5: scheduling, notifications, and delivery - planned
+6. Phase 3B: real-world ranking validation, search-intent profiles, LinkedIn quality controls, and title/company cleanup - complete
+7. Phase 4A: LaTeX cover letter `.tex` generation - current/active
+8. Phase 4B: PDF compilation - planned
+9. Phase 5: scheduling, notifications, and delivery - planned

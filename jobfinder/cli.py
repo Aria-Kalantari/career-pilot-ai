@@ -6,8 +6,17 @@ from pathlib import Path
 import typer
 from dotenv import load_dotenv
 
-from jobfinder.ai.openai_client import get_openai_client, get_rank_model, get_reasoning_effort
+from jobfinder.ai.openai_client import (
+    get_cover_model,
+    get_openai_client,
+    get_rank_model,
+    get_reasoning_effort,
+)
 from jobfinder.config import load_sources_config
+from jobfinder.cover_letter_pipeline import (
+    generate_cover_letters_for_all_profiles,
+    generate_cover_letters_for_profile,
+)
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR, get_session, init_database
 from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
 from jobfinder.exporters.markdown_exporter import DEFAULT_MARKDOWN_STATUSES
@@ -29,6 +38,7 @@ export_app = typer.Typer(help="Export commands.")
 profiles_app = typer.Typer(help="Profile commands.")
 run_app = typer.Typer(help="Daily-style orchestration commands.")
 rank_app = typer.Typer(help="OpenAI ranking commands.")
+cover_app = typer.Typer(help="LaTeX cover letter commands.")
 
 
 @db_app.command("init")
@@ -371,6 +381,89 @@ def rank_all(
 app.add_typer(rank_app, name="rank")
 
 
+@cover_app.command("profile")
+def cover_profile(
+    profile: str = typer.Option(
+        ...,
+        "--profile",
+        help="Profile ID to generate cover letters for.",
+    ),
+    limit: int = typer.Option(3, "--limit", "-n", help="Maximum cover letters to generate."),
+    min_score: float | None = typer.Option(
+        None,
+        "--min-score",
+        help="Minimum final fit score to include.",
+    ),
+    include_maybe: bool = typer.Option(
+        True,
+        "--include-maybe/--no-include-maybe",
+        help="Include maybe recommendations.",
+    ),
+    include_apply: bool = typer.Option(
+        True,
+        "--include-apply/--no-include-apply",
+        help="Include apply recommendations.",
+    ),
+    include_skips: bool = typer.Option(
+        False,
+        "--include-skips",
+        help="Debug only: include skipped recommendations in candidate selection.",
+    ),
+) -> None:
+    """Generate LaTeX .tex cover letters for ranked jobs in one profile."""
+    init_database()
+    client, model, reasoning_effort = _load_openai_client_and_cover_model()
+    with get_session() as session:
+        summary = generate_cover_letters_for_profile(
+            profile_id=profile,
+            session=session,
+            client=client,
+            model=model,
+            limit=limit,
+            min_score=min_score,
+            include_maybe=include_maybe,
+            include_apply=include_apply,
+            include_skips=include_skips,
+            reasoning_effort=reasoning_effort,
+        )
+
+    _print_cover_letter_summary(f"Cover letters complete for profile: {profile}", summary)
+
+
+@cover_app.command("all")
+def cover_all(
+    limit_per_profile: int = typer.Option(
+        3,
+        "--limit-per-profile",
+        "-n",
+        help="Maximum cover letters to generate per profile.",
+    ),
+) -> None:
+    """Generate LaTeX .tex cover letters for ranked jobs in every profile."""
+    init_database()
+    client, model, reasoning_effort = _load_openai_client_and_cover_model()
+    with get_session() as session:
+        summary = generate_cover_letters_for_all_profiles(
+            session=session,
+            client=client,
+            model=model,
+            limit_per_profile=limit_per_profile,
+            reasoning_effort=reasoning_effort,
+        )
+
+    typer.echo("Cover letters complete for all profiles.")
+    typer.echo(f"Model: {summary['model']}")
+    typer.echo(f"Reasoning effort: {summary.get('reasoning_effort') or 'not sent'}")
+    typer.echo(f"Candidates: {summary['total_candidates']}")
+    typer.echo(f"Generated: {summary['total_generated']}")
+    typer.echo(f"Errors: {summary['total_errors']}")
+    for output in summary.get("outputs", []):
+        typer.echo(f"- {output}")
+
+
+app.add_typer(cover_app, name="cover")
+
+
 @run_app.command("daily")
 def run_daily(
     profile: list[str] | None = typer.Option(
@@ -487,6 +580,14 @@ def _load_openai_client_and_model() -> tuple[object, str, str]:
         raise typer.Exit(code=1) from error
 
 
+def _load_openai_client_and_cover_model() -> tuple[object, str, str]:
+    try:
+        return get_openai_client(), get_cover_model(), get_reasoning_effort()
+    except RuntimeError as error:
+        typer.echo(str(error))
+        raise typer.Exit(code=1) from error
+
+
 def _print_collection_summary(title: str, summary: dict) -> None:
     typer.echo(title)
     _print_summary_counts(summary)
@@ -565,6 +666,19 @@ def _print_ranking_summary(title: str, summary: dict) -> None:
     typer.echo(f"Cached/skipped: {summary['total_skipped_cached']}")
     typer.echo(f"Errors: {summary['total_errors']}")
     for error in summary["errors"]:
+        typer.echo(f"- {error}")
+
+
+def _print_cover_letter_summary(title: str, summary: dict) -> None:
+    typer.echo(title)
+    typer.echo(f"Model: {summary['model']}")
+    typer.echo(f"Reasoning effort: {summary.get('reasoning_effort') or 'not sent'}")
+    typer.echo(f"Candidates: {summary['total_candidates']}")
+    typer.echo(f"Generated: {summary['total_generated']}")
+    typer.echo(f"Errors: {summary['total_errors']}")
+    for output in summary.get("outputs", []):
+        typer.echo(f"- {output}")
+    for error in summary.get("errors", []):
         typer.echo(f"- {error}")
 
 

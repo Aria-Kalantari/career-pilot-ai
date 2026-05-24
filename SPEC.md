@@ -99,8 +99,11 @@ OpenAI ranking per profile with Structured Outputs
 Phase 3B:
 Real profile content, editable search intent, ranking validation, and LinkedIn quality cleanup
 
-Phase 4:
-LaTeX cover letters
+Phase 4A:
+LaTeX cover letter .tex generation
+
+Phase 4B:
+PDF compilation
 
 Phase 5:
 Scheduling + notifications
@@ -249,6 +252,12 @@ Users can change these fields without code changes. The system keeps manually wr
 Remote jobs are supported. Remote jobs can be included even before the hybrid/on-site availability date. The current default hybrid/on-site start date is August 20, 2026.
 
 Work authorization is represented in `resume_data.json`. Green Card / Permanent Resident status means no U.S. sponsorship is required. Green Card status must not be treated as U.S. citizenship, and roles requiring U.S. citizenship, active security clearance, Secret or Top Secret clearance, ITAR, export-control-only eligibility, or strict clearance eligibility should still be flagged.
+
+## Phase 4A Cover Letter Generation
+
+Phase 4A generates LaTeX `.tex` cover letter files for ranked jobs only. It uses OpenAI Structured Outputs for cover letter content, then Python wraps the structured content in a safe LaTeX template and escapes LaTeX special characters. The model must not output raw LaTeX.
+
+Generated `.tex` paths are stored in SQLite on the profile-specific ranking row and can appear in CSV/Markdown exports. Phase 4A does not compile PDFs.
 
 ## 2. Safety / Compliance Boundaries
 
@@ -2637,26 +2646,35 @@ python -m jobfinder export top-jobs --profile data_analyst --ranked-only
 
 ---
 
-### Phase 4 - LaTeX Cover Letters
+### Phase 4A - Cover Letter TEX Generation
 
 Build:
 
-- cover letter body generation for fit >= 7
-- LaTeX escaping
-- `.tex` wrapper
-- optional PDF compilation
-- save cover letter paths in SQLite and CSV
+- cover letter generation for ranked jobs only
+- OpenAI Structured Outputs for cover letter content
+- Python-side LaTeX wrapping and escaping
+- `.tex` file writing under `outputs/YYYY-MM-DD/cover_letters/<profile_id>/`
+- cover letter `.tex` path storage in SQLite
+- CSV and Markdown export of cover letter `.tex` paths
 
 Goal:
 
 ```bash
-python -m jobfinder run daily \
-  --all-profiles \
-  --rank \
-  --cover-letters \
-  --cover-format tex \
-  --cover-threshold 7
+python -m jobfinder cover profile --profile data_analyst --limit 3
+python -m jobfinder cover all --limit-per-profile 3
 ```
+
+Do not compile PDFs in Phase 4A.
+
+---
+
+### Phase 4B - PDF Compilation
+
+Build:
+
+- optional PDF compilation from generated `.tex` files
+- graceful behavior if LaTeX is unavailable
+- PDF path storage and export
 
 ---
 

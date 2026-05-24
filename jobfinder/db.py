@@ -244,6 +244,8 @@ class JobProfileMatch(Base):
     missing_requirements_json: Mapped[str | None] = mapped_column(Text)
     resume_keywords_to_emphasize_json: Mapped[str | None] = mapped_column(Text)
     cover_letter_angle: Mapped[str | None] = mapped_column(Text)
+    cover_letter_tex_path: Mapped[str | None] = mapped_column(Text)
+    cover_letter_pdf_path: Mapped[str | None] = mapped_column(Text)
     location_advantage: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     location_reason: Mapped[str | None] = mapped_column(Text)
     deep_technical_match: Mapped[int] = mapped_column(
@@ -573,6 +575,60 @@ def upsert_job_profile_match(
     return new_match.id
 
 
+def get_ranked_jobs_for_cover_letters(
+    profile_id: str,
+    session: Session,
+    limit: int = 5,
+    min_score: float | None = None,
+    include_maybe: bool = True,
+    include_apply: bool = True,
+    include_skips: bool = False,
+) -> list[tuple[Job, JobProfileMatch]]:
+    statement = (
+        select(Job, JobProfileMatch)
+        .join(JobProfileMatch, JobProfileMatch.job_id == Job.id)
+        .where(JobProfileMatch.profile_id == profile_id)
+    )
+    rows = [(job, match) for job, match in session.execute(statement).all()]
+
+    allowed_recommendations: set[str] = set()
+    if include_apply:
+        allowed_recommendations.add("apply")
+    if include_maybe:
+        allowed_recommendations.add("maybe")
+    if include_skips:
+        allowed_recommendations.add("skip")
+
+    filtered_rows: list[tuple[Job, JobProfileMatch]] = []
+    for job, match in rows:
+        recommendation = (match.apply_recommendation or "").casefold()
+        if recommendation not in allowed_recommendations:
+            continue
+        if recommendation == "skip" and not include_skips:
+            continue
+        if min_score is not None and (
+            match.final_fit_score is None or match.final_fit_score < min_score
+        ):
+            continue
+        filtered_rows.append((job, match))
+
+    filtered_rows.sort(key=_cover_letter_sort_key)
+    return filtered_rows[:limit]
+
+
+def update_cover_letter_tex_path(
+    match_id: int,
+    tex_path: str,
+    session: Session,
+) -> None:
+    match = session.get(JobProfileMatch, match_id)
+    if match is None:
+        raise ValueError(f"JobProfileMatch not found: {match_id}")
+    match.cover_letter_tex_path = tex_path
+    match.updated_at = _utc_now()
+    session.flush()
+
+
 def _upsert_job_source(
     job_id: int,
     job: JobNormalized,
@@ -608,6 +664,29 @@ def _upsert_job_source(
             updated_at=now,
         )
     )
+
+
+def _cover_letter_sort_key(row: tuple[Job, JobProfileMatch]) -> tuple[float, int, float, int]:
+    job, match = row
+    priority_sort = {"high": 3, "medium": 2, "low": 1}
+    return (
+        -float(match.final_fit_score if match.final_fit_score is not None else -1),
+        -priority_sort.get(match.priority or "", 0),
+        -_timestamp(job.date_found or job.first_seen_at),
+        -job.id,
+    )
+
+
+def _timestamp(value: str | None) -> float:
+    if not value:
+        return 0
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
 
 
 def _format_datetime(value: datetime) -> str:

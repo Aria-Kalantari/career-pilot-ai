@@ -22,3 +22,15 @@ class RankingResult(BaseModel):
     deep_technical_match_reason: str
     degree_warning: str
     warnings: list[str]
+
+
+class CoverLetterResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    opening: str
+    body_paragraph_1: str
+    body_paragraph_2: str
+    body_paragraph_3: str
+    closing: str
+    key_skills_to_highlight: list[str]
+    cautions: list[str]
