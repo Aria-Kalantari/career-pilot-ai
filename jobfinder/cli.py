@@ -28,7 +28,11 @@ from jobfinder.pipeline import (
     collect_serpapi_google_jobs_to_db,
     collect_serpapi_linkedin_public_to_db,
 )
-from jobfinder.pdf_compiler import LOCKED_PDF_MESSAGE, LatexCompilerNotFoundError
+from jobfinder.pdf_compiler import (
+    LOCKED_PDF_MESSAGE,
+    LatexCompilerNotFoundError,
+    find_latex_compiler,
+)
 from jobfinder.profiles import list_profile_ids, load_profile_search_queries
 from jobfinder.query_builder import build_queries_from_search_intent, merge_manual_and_generated_queries
 from jobfinder.ranking_pipeline import rank_jobs_for_all_profiles, rank_jobs_for_profile
@@ -691,21 +695,98 @@ def run_daily(
         min=0,
         help="Maximum raw jobs to process per collector after collection.",
     ),
+    cover_letters: bool = typer.Option(
+        False,
+        "--cover-letters/--no-cover-letters",
+        help="Generate cover letter .tex files for selected profiles.",
+    ),
+    compile_pdfs: bool = typer.Option(
+        False,
+        "--compile-pdfs/--no-compile-pdfs",
+        help="Compile existing/generated cover letter .tex files to PDFs.",
+    ),
+    cover_letter_limit_per_profile: int = typer.Option(
+        3,
+        "--cover-letter-limit-per-profile",
+        help="Maximum cover letters/PDFs to generate or compile per profile.",
+    ),
+    cover_letter_min_score: float = typer.Option(
+        6.0,
+        "--cover-letter-min-score",
+        help="Minimum final fit score for automatic cover-letter generation.",
+    ),
+    include_low_priority_cover_letters: bool = typer.Option(
+        False,
+        "--include-low-priority-cover-letters",
+        help="Allow low-priority maybe jobs to receive cover letters.",
+    ),
+    clean_output: bool = typer.Option(
+        False,
+        "--clean-output",
+        help="Remove stale generated cover-letter artifacts for selected profiles.",
+    ),
+    force_cover_letters: bool = typer.Option(
+        False,
+        "--force-cover-letters",
+        help="Regenerate cover letters even when .tex paths already exist.",
+    ),
+    force_pdfs: bool = typer.Option(
+        False,
+        "--force-pdfs",
+        help="Recompile PDFs even when PDF paths already exist.",
+    ),
+    compiler: str = typer.Option(
+        "pdflatex",
+        "--compiler",
+        help="LaTeX compiler command or path for PDF compilation.",
+    ),
 ) -> None:
     """Collect, dedupe, filter, and export local daily-style outputs."""
     if profile and all_profiles:
         raise typer.BadParameter("Use either --profile or --all-profiles, not both.")
     if rank and not (profile or all_profiles):
         raise typer.BadParameter("Use --profile or --all-profiles with --rank.")
+    if cover_letters and not (profile or all_profiles):
+        raise typer.BadParameter("Use --profile or --all-profiles with --cover-letters.")
+    if compile_pdfs and not (profile or all_profiles):
+        raise typer.BadParameter("Use --profile or --all-profiles with --compile-pdfs.")
 
     serpapi_enabled = include_serpapi_google_jobs or include_serpapi_linkedin_public
     api_key = _load_serpapi_api_key() if serpapi_enabled else None
     rank_client = None
     rank_model = None
-    if rank:
+    rank_reasoning_effort = None
+    cover_client = None
+    cover_model = None
+    cover_reasoning_effort = None
+
+    if compile_pdfs and find_latex_compiler(compiler) is None:
+        typer.echo("No LaTeX compiler found. Install MiKTeX or TeX Live, or pass --compiler.")
+        raise typer.Exit(code=1)
+
+    if rank and not cover_letters:
         rank_client, rank_model, rank_reasoning_effort = _load_openai_client_and_model()
-    else:
-        rank_reasoning_effort = None
+    elif cover_letters and not rank:
+        cover_client, cover_model, cover_reasoning_effort = _load_openai_cover_for_run()
+    elif rank and cover_letters:
+        try:
+            openai_client = get_openai_client()
+            reasoning_effort = get_reasoning_effort()
+            rank_client = openai_client
+            rank_model = get_rank_model()
+            rank_reasoning_effort = reasoning_effort
+            cover_client = openai_client
+            cover_model = get_cover_model()
+            cover_reasoning_effort = reasoning_effort
+        except RuntimeError as error:
+            if cover_letters and "OPENAI_API_KEY" in str(error):
+                typer.echo("OPENAI_API_KEY is required for cover letter generation.")
+            else:
+                typer.echo(str(error))
+            raise typer.Exit(code=1) from error
+
+    if cover_letters and not rank:
+        typer.echo("Cover letters requested without --rank; using existing ranked jobs if available.")
 
     init_database()
     with get_session() as session:
@@ -725,6 +806,18 @@ def run_daily(
             rank_model=rank_model,
             rank_reasoning_effort=rank_reasoning_effort,
             max_raw_per_collector=max_raw_per_collector,
+            cover_letters=cover_letters,
+            compile_pdfs=compile_pdfs,
+            cover_client=cover_client,
+            cover_model=cover_model,
+            cover_reasoning_effort=cover_reasoning_effort,
+            cover_letter_limit_per_profile=cover_letter_limit_per_profile,
+            cover_letter_min_score=cover_letter_min_score,
+            include_low_priority_cover_letters=include_low_priority_cover_letters,
+            clean_output=clean_output,
+            force_cover_letters=force_cover_letters,
+            force_pdfs=force_pdfs,
+            compiler=compiler,
         )
 
     _print_run_summary(summary)
@@ -741,7 +834,10 @@ def _load_serpapi_api_key() -> str:
     load_dotenv()
     api_key = os.getenv("SERPAPI_API_KEY", "").strip()
     if not api_key:
-        typer.echo("SERPAPI_API_KEY must be set in your environment or .env file.")
+        typer.echo(
+            "SERPAPI_API_KEY is required when SerpAPI collectors are enabled. "
+            "SERPAPI_API_KEY must be set in your environment or .env file."
+        )
         raise typer.Exit(code=1)
     return api_key
 
@@ -759,6 +855,17 @@ def _load_openai_client_and_cover_model() -> tuple[object, str, str]:
         return get_openai_client(), get_cover_model(), get_reasoning_effort()
     except RuntimeError as error:
         typer.echo(str(error))
+        raise typer.Exit(code=1) from error
+
+
+def _load_openai_cover_for_run() -> tuple[object, str, str]:
+    try:
+        return get_openai_client(), get_cover_model(), get_reasoning_effort()
+    except RuntimeError as error:
+        if "OPENAI_API_KEY" in str(error):
+            typer.echo("OPENAI_API_KEY is required for cover letter generation.")
+        else:
+            typer.echo(str(error))
         raise typer.Exit(code=1) from error
 
 
@@ -821,14 +928,24 @@ def _print_run_summary(summary: dict) -> None:
     if "latest_top_jobs_md_rows" in outputs:
         typer.echo(f"- Top jobs Markdown: {outputs.get('latest_top_jobs_md')}")
     typer.echo(f"- Run summary JSON: {outputs.get('latest_run_summary_json')}")
-    if summary.get("ranking"):
-        ranking = summary["ranking"]
+    ranking = summary.get("ranking") or {}
+    if ranking and (ranking.get("enabled", True) or "total_ranked" in ranking):
         typer.echo("Ranking:")
         typer.echo(f"- Model: {ranking.get('model')}")
         typer.echo(f"- Reasoning effort: {ranking.get('reasoning_effort') or 'not sent'}")
         typer.echo(f"- Ranked: {ranking.get('total_ranked', 0)}")
         typer.echo(f"- Cached/skipped: {ranking.get('total_skipped_cached', 0)}")
         typer.echo(f"- Errors: {ranking.get('total_errors', 0)}")
+    if (summary.get("cover_letters") or {}).get("enabled"):
+        cover = summary["cover_letters"]
+        typer.echo("Cover letters:")
+        typer.echo(f"- Generated: {cover.get('total_generated', 0)}")
+        typer.echo(f"- Errors: {cover.get('total_errors', 0)}")
+    if (summary.get("pdfs") or {}).get("enabled"):
+        pdfs = summary["pdfs"]
+        typer.echo("PDFs:")
+        typer.echo(f"- Compiled: {pdfs.get('total_compiled', 0)}")
+        typer.echo(f"- Errors: {pdfs.get('total_errors', 0)}")
 
 
 def _print_ranking_summary(title: str, summary: dict) -> None:

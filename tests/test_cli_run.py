@@ -141,7 +141,10 @@ def test_run_daily_with_rank_passes_ranking_options(
         return _run_summary(profiles=["data_analyst"], ranked=True)
 
     fake_client = object()
-    monkeypatch.setattr("jobfinder.cli._load_openai_client_and_model", lambda: (fake_client, "m"))
+    monkeypatch.setattr(
+        "jobfinder.cli._load_openai_client_and_model",
+        lambda: (fake_client, "m", "medium"),
+    )
     monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
     monkeypatch.setattr("jobfinder.cli.get_session", _fake_session)
     monkeypatch.setattr("jobfinder.cli.run_profile_collection", fake_run_profile_collection)
@@ -166,7 +169,204 @@ def test_run_daily_with_rank_passes_ranking_options(
     assert captured["rank_limit_per_profile"] == 7
     assert captured["rank_client"] is fake_client
     assert captured["rank_model"] == "m"
+    assert captured["rank_reasoning_effort"] == "medium"
     assert "Ranking:" in result.output
+
+
+def test_run_daily_accepts_cover_letter_and_pdf_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+    fake_client = object()
+
+    def fake_run_profile_collection(**kwargs) -> dict[str, Any]:
+        captured.update(kwargs)
+        return _run_summary(
+            profiles=["data_analyst"],
+            ranked=True,
+            cover_letters=True,
+            pdfs=True,
+        )
+
+    monkeypatch.setattr("jobfinder.cli.get_openai_client", lambda: fake_client)
+    monkeypatch.setattr("jobfinder.cli.get_rank_model", lambda: "rank-model")
+    monkeypatch.setattr("jobfinder.cli.get_cover_model", lambda: "cover-model")
+    monkeypatch.setattr("jobfinder.cli.get_reasoning_effort", lambda: "medium")
+    monkeypatch.setattr("jobfinder.cli.find_latex_compiler", lambda compiler: compiler)
+    monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
+    monkeypatch.setattr("jobfinder.cli.get_session", _fake_session)
+    monkeypatch.setattr("jobfinder.cli.run_profile_collection", fake_run_profile_collection)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--profile",
+            "data_analyst",
+            "--rank",
+            "--cover-letters",
+            "--compile-pdfs",
+            "--clean-output",
+            "--force-cover-letters",
+            "--force-pdfs",
+            "--compiler",
+            "xelatex",
+            "--cover-letter-limit-per-profile",
+            "2",
+            "--cover-letter-min-score",
+            "7.5",
+            "--include-low-priority-cover-letters",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["rank"] is True
+    assert captured["rank_client"] is fake_client
+    assert captured["rank_model"] == "rank-model"
+    assert captured["cover_letters"] is True
+    assert captured["cover_client"] is fake_client
+    assert captured["cover_model"] == "cover-model"
+    assert captured["compile_pdfs"] is True
+    assert captured["compiler"] == "xelatex"
+    assert captured["cover_letter_limit_per_profile"] == 2
+    assert captured["cover_letter_min_score"] == 7.5
+    assert captured["include_low_priority_cover_letters"] is True
+    assert captured["clean_output"] is True
+    assert captured["force_cover_letters"] is True
+    assert captured["force_pdfs"] is True
+    assert "Cover letters:" in result.output
+    assert "PDFs:" in result.output
+
+
+def test_run_daily_rejects_cover_letters_without_profile() -> None:
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--cover-letters",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "Use --profile or --all-profiles with --cover-letters." in result.output
+
+
+def test_run_daily_rejects_compile_pdfs_without_profile() -> None:
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--compile-pdfs",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "Use --profile or --all-profiles with --compile-pdfs." in result.output
+
+
+def test_run_daily_compile_pdfs_does_not_require_openai_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fail_if_called() -> object:
+        raise AssertionError("OpenAI should not be loaded for PDF-only compilation")
+
+    def fake_run_profile_collection(**kwargs) -> dict[str, Any]:
+        captured.update(kwargs)
+        return _run_summary(profiles=["data_analyst"], pdfs=True)
+
+    monkeypatch.setattr("jobfinder.cli.get_openai_client", fail_if_called)
+    monkeypatch.setattr("jobfinder.cli.find_latex_compiler", lambda compiler: compiler)
+    monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
+    monkeypatch.setattr("jobfinder.cli.get_session", _fake_session)
+    monkeypatch.setattr("jobfinder.cli.run_profile_collection", fake_run_profile_collection)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--profile",
+            "data_analyst",
+            "--compile-pdfs",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["rank"] is False
+    assert captured["cover_letters"] is False
+    assert captured["compile_pdfs"] is True
+    assert captured["rank_client"] is None
+    assert captured["cover_client"] is None
+
+
+def test_run_daily_cover_letters_missing_openai_key_fails_fast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing_client() -> object:
+        raise RuntimeError("OPENAI_API_KEY must be set in your environment or .env file.")
+
+    def fail_if_called(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("daily run should fail before initialization or collection")
+
+    monkeypatch.setattr("jobfinder.cli.get_openai_client", missing_client)
+    monkeypatch.setattr("jobfinder.cli.init_database", fail_if_called)
+    monkeypatch.setattr("jobfinder.cli.run_profile_collection", fail_if_called)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--profile",
+            "data_analyst",
+            "--cover-letters",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "OPENAI_API_KEY is required for cover letter generation." in result.output
+
+
+def test_run_daily_missing_compiler_fails_fast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_if_called(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("daily run should fail before initialization or collection")
+
+    monkeypatch.setattr("jobfinder.cli.find_latex_compiler", lambda _compiler: None)
+    monkeypatch.setattr("jobfinder.cli.init_database", fail_if_called)
+    monkeypatch.setattr("jobfinder.cli.run_profile_collection", fail_if_called)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--profile",
+            "data_analyst",
+            "--compile-pdfs",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "No LaTeX compiler found. Install MiKTeX or TeX Live, or pass --compiler." in result.output
 
 
 @contextmanager
@@ -174,7 +374,12 @@ def _fake_session():
     yield object()
 
 
-def _run_summary(profiles: list[str] | None = None, ranked: bool = False) -> dict[str, Any]:
+def _run_summary(
+    profiles: list[str] | None = None,
+    ranked: bool = False,
+    cover_letters: bool = False,
+    pdfs: bool = False,
+) -> dict[str, Any]:
     return {
         "run_date": "2026-05-02",
         "started_at": "2026-05-02T00:00:00+00:00",
@@ -202,6 +407,25 @@ def _run_summary(profiles: list[str] | None = None, ranked: bool = False) -> dic
         }
         if ranked
         else {},
+        "cover_letters": {
+            "enabled": True,
+            "total_generated": 1,
+            "total_errors": 0,
+        }
+        if cover_letters
+        else {"enabled": False},
+        "pdfs": {
+            "enabled": True,
+            "total_compiled": 1,
+            "total_errors": 0,
+        }
+        if pdfs
+        else {"enabled": False},
+        "exports": {
+            "jobs_csv_path": "outputs/2026-05-02/jobs.csv",
+            "top_jobs_md_path": "outputs/2026-05-02/top_jobs.md",
+            "run_summary_path": "outputs/2026-05-02/run_summary.json",
+        },
         "outputs": {
             "latest_jobs_csv": "outputs/latest/jobs.csv",
             "latest_top_jobs_md": "outputs/latest/top_jobs.md",

@@ -221,6 +221,44 @@ outputs/latest/run_summary.json
 
 By default this command only collects, dedupes, filters, and exports. Add `--rank` with `--profile` or `--all-profiles` to run OpenAI ranking before writing exports.
 
+## One-command daily run
+
+The polished daily command is still local and unscheduled, but it now wires the full workflow together.
+
+Handshake-only smoke test:
+
+```powershell
+python -m jobfinder run daily --include-handshake --no-serpapi-google-jobs --no-serpapi-linkedin-public
+```
+
+Search and rank one profile:
+
+```powershell
+python -m jobfinder run daily --profile data_analyst --rank
+```
+
+Full daily run for one profile:
+
+```powershell
+python -m jobfinder run daily --profile data_analyst --rank --cover-letters --compile-pdfs --clean-output
+```
+
+Full daily run for all profiles:
+
+```powershell
+python -m jobfinder run daily --all-profiles --rank --cover-letters --compile-pdfs --clean-output
+```
+
+Safe testing with collection and cover-letter caps:
+
+```powershell
+python -m jobfinder run daily --all-profiles --rank --cover-letters --compile-pdfs --clean-output --max-raw-per-collector 25 --cover-letter-limit-per-profile 2
+```
+
+`--cover-letters` calls OpenAI. `--compile-pdfs` only uses the local LaTeX compiler and does not call OpenAI. `--clean-output` removes stale generated cover-letter artifacts for the selected profiles. `--force-cover-letters` regenerates existing letters, and `--force-pdfs` recompiles existing PDFs.
+
+The command validates required API keys and the LaTeX compiler before expensive collection or ranking begins.
+
 ## OpenAI Ranking Per Profile
 
 Ranking compares eligible/maybe jobs against a specific saved profile/resume. It requires a local `.env` file with:
@@ -394,5 +432,8 @@ Sample files in `examples/` are meant to be committed.
 5. Phase 3A: OpenAI ranking per profile with structured outputs - complete
 6. Phase 3B: real-world ranking validation, search-intent profiles, LinkedIn quality controls, and title/company cleanup - complete
 7. Phase 4A: LaTeX cover letter `.tex` generation - complete
-8. Phase 4B: PDF compilation - current/active
-9. Phase 5: scheduling, notifications, and delivery - planned
+8. Phase 4B: PDF compilation - complete
+9. Phase 5A: one-command daily run polish - current/active
+10. Phase 5B: notifications - planned
+11. Phase 5C: Google Sheets/reporting - planned
+12. Phase 6: scheduling/automation - planned

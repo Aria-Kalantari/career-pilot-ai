@@ -40,3 +40,28 @@ def test_write_run_summary_writes_json(
     assert output_path.exists()
     loaded = json.loads(output_path.read_text(encoding="utf-8"))
     assert loaded == summary
+
+
+def test_write_run_summary_preserves_daily_stage_sections(
+    tmp_path: Path,
+) -> None:
+    output_path = tmp_path / "outputs" / "run_summary.json"
+    summary = {
+        "run_date": "2026-05-02",
+        "ranking": {"enabled": True, "total_ranked": 2, "errors": []},
+        "cover_letters": {"enabled": True, "total_generated": 1, "errors": []},
+        "pdfs": {"enabled": False},
+        "exports": {
+            "jobs_csv_path": "outputs/2026-05-02/jobs.csv",
+            "top_jobs_md_path": "outputs/2026-05-02/top_jobs.md",
+            "run_summary_path": "outputs/2026-05-02/run_summary.json",
+        },
+    }
+
+    write_run_summary(summary, output_path)
+
+    loaded = json.loads(output_path.read_text(encoding="utf-8"))
+    assert loaded["ranking"]["enabled"] is True
+    assert loaded["cover_letters"]["total_generated"] == 1
+    assert loaded["pdfs"] == {"enabled": False}
+    assert loaded["exports"]["jobs_csv_path"] == "outputs/2026-05-02/jobs.csv"

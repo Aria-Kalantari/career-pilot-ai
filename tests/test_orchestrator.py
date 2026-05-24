@@ -220,6 +220,192 @@ def test_orchestrator_rank_writes_ranked_exports(
     assert "Profile: data_analyst" in markdown_content
 
 
+def test_orchestrator_runs_rank_cover_pdf_before_exports(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    order: list[str] = []
+    _insert_job(session)
+    monkeypatch.setattr("jobfinder.run_summary.OUTPUTS_DIR", tmp_path / "outputs")
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.rank_jobs_for_profile",
+        lambda profile_id, **_kwargs: order.append(f"rank:{profile_id}") or _ranking_summary(),
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.generate_cover_letters_for_profile",
+        lambda profile_id, **_kwargs: order.append(f"cover:{profile_id}") or _cover_summary(),
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.compile_cover_letter_pdfs_for_profile",
+        lambda profile_id, **_kwargs: order.append(f"pdf:{profile_id}") or _pdf_summary(),
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.export_jobs_to_csv",
+        lambda *_args, **_kwargs: order.append("csv") or 1,
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.export_top_jobs_markdown",
+        lambda *_args, **_kwargs: order.append("markdown") or 1,
+    )
+
+    summary = run_profile_collection(
+        session=session,
+        profiles=["data_analyst"],
+        include_serpapi_google_jobs=False,
+        include_serpapi_linkedin_public=False,
+        rank=True,
+        rank_client=object(),
+        rank_model="rank-model",
+        cover_letters=True,
+        cover_client=object(),
+        cover_model="cover-model",
+        compile_pdfs=True,
+        compiler="pdflatex",
+        output_date=date(2026, 5, 2),
+    )
+
+    assert order == ["rank:data_analyst", "cover:data_analyst", "pdf:data_analyst", "csv", "csv", "markdown", "markdown"]
+    assert summary["ranking"]["enabled"] is True
+    assert summary["cover_letters"]["total_generated"] == 1
+    assert summary["pdfs"]["total_compiled"] == 1
+
+
+def test_orchestrator_records_profile_stage_errors_and_still_exports(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    order: list[str] = []
+    monkeypatch.setattr("jobfinder.run_summary.OUTPUTS_DIR", tmp_path / "outputs")
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.generate_cover_letters_for_profile",
+        lambda profile_id, **_kwargs: (
+            (_ for _ in ()).throw(RuntimeError("cover failed"))
+            if profile_id == "data_analyst"
+            else _cover_summary()
+        ),
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.compile_cover_letter_pdfs_for_profile",
+        lambda profile_id, **_kwargs: (
+            (_ for _ in ()).throw(RuntimeError("pdf failed"))
+            if profile_id == "data_analyst"
+            else _pdf_summary()
+        ),
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.export_jobs_to_csv",
+        lambda *_args, **_kwargs: order.append("csv") or 1,
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.export_top_jobs_markdown",
+        lambda *_args, **_kwargs: order.append("markdown") or 1,
+    )
+
+    summary = run_profile_collection(
+        session=session,
+        profiles=["data_analyst", "data_science"],
+        include_serpapi_google_jobs=False,
+        include_serpapi_linkedin_public=False,
+        cover_letters=True,
+        cover_client=object(),
+        cover_model="cover-model",
+        compile_pdfs=True,
+        compiler="pdflatex",
+        output_date=date(2026, 5, 2),
+    )
+
+    assert summary["cover_letters"]["total_errors"] == 1
+    assert summary["cover_letters"]["total_generated"] == 1
+    assert "data_analyst: cover failed" in summary["cover_letters"]["errors"]
+    assert summary["pdfs"]["total_errors"] == 1
+    assert summary["pdfs"]["total_compiled"] == 1
+    assert "data_analyst: pdf failed" in summary["pdfs"]["errors"]
+    assert order == ["csv", "csv", "markdown", "markdown"]
+
+
+def test_orchestrator_ranking_failure_does_not_stop_later_profiles(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    seen_profiles: list[str] = []
+    monkeypatch.setattr("jobfinder.run_summary.OUTPUTS_DIR", tmp_path / "outputs")
+
+    def fake_rank(profile_id: str, **_kwargs: Any) -> dict[str, Any]:
+        seen_profiles.append(profile_id)
+        if profile_id == "data_analyst":
+            raise RuntimeError("rank failed")
+        return _ranking_summary()
+
+    monkeypatch.setattr("jobfinder.orchestrator.rank_jobs_for_profile", fake_rank)
+
+    summary = run_profile_collection(
+        session=session,
+        profiles=["data_analyst", "data_science"],
+        include_serpapi_google_jobs=False,
+        include_serpapi_linkedin_public=False,
+        rank=True,
+        rank_client=object(),
+        rank_model="rank-model",
+        output_date=date(2026, 5, 2),
+    )
+
+    assert seen_profiles == ["data_analyst", "data_science"]
+    assert summary["ranking"]["total_ranked"] == 1
+    assert summary["ranking"]["total_ranking_errors"] == 1
+    assert "data_analyst: rank failed" in summary["ranking"]["errors"]
+    assert Path(summary["outputs"]["latest_jobs_csv"]).exists()
+    assert Path(summary["outputs"]["latest_top_jobs_md"]).exists()
+
+
+def test_orchestrator_passes_clean_and_force_options_to_cover_and_pdf(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session: Session,
+) -> None:
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr("jobfinder.run_summary.OUTPUTS_DIR", tmp_path / "outputs")
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.generate_cover_letters_for_profile",
+        lambda **kwargs: captured.setdefault("cover", kwargs) or _cover_summary(),
+    )
+    monkeypatch.setattr(
+        "jobfinder.orchestrator.compile_cover_letter_pdfs_for_profile",
+        lambda **kwargs: captured.setdefault("pdf", kwargs) or _pdf_summary(),
+    )
+
+    run_profile_collection(
+        session=session,
+        profiles=["data_analyst"],
+        include_serpapi_google_jobs=False,
+        include_serpapi_linkedin_public=False,
+        cover_letters=True,
+        cover_client=object(),
+        cover_model="cover-model",
+        compile_pdfs=True,
+        compiler="xelatex",
+        cover_letter_limit_per_profile=2,
+        cover_letter_min_score=7.0,
+        include_low_priority_cover_letters=True,
+        clean_output=True,
+        force_cover_letters=True,
+        force_pdfs=True,
+        output_date=date(2026, 5, 2),
+    )
+
+    assert captured["cover"]["limit"] == 2
+    assert captured["cover"]["min_score"] == 7.0
+    assert captured["cover"]["include_low_priority"] is True
+    assert captured["cover"]["clean_output"] is True
+    assert captured["cover"]["force"] is True
+    assert captured["pdf"]["compiler"] == "xelatex"
+    assert captured["pdf"]["limit"] == 2
+    assert captured["pdf"]["clean_output"] is True
+    assert captured["pdf"]["force"] is True
+
+
 def _summary(
     *,
     raw_found: int = 0,
@@ -239,6 +425,42 @@ def _summary(
         "total_eligible": eligible,
         "total_maybe": maybe,
         "total_skipped": skipped,
+        "errors": errors or [],
+    }
+
+
+def _ranking_summary(errors: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "profile_id": "data_analyst",
+        "model": "rank-model",
+        "total_candidates": 1,
+        "total_ranked": 1,
+        "total_skipped_cached": 0,
+        "total_errors": len(errors or []),
+        "errors": errors or [],
+    }
+
+
+def _cover_summary(errors: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "profile_id": "data_analyst",
+        "model": "cover-model",
+        "total_candidates": 1,
+        "total_generated": 1 if not errors else 0,
+        "total_errors": len(errors or []),
+        "outputs": ["outputs/2026-05-02/cover_letters/data_analyst/example.tex"],
+        "errors": errors or [],
+    }
+
+
+def _pdf_summary(errors: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "profile_id": "data_analyst",
+        "compiler": "pdflatex",
+        "total_candidates": 1,
+        "total_compiled": 1 if not errors else 0,
+        "total_errors": len(errors or []),
+        "outputs": ["outputs/2026-05-02/cover_letters/data_analyst/example.pdf"],
         "errors": errors or [],
     }
 

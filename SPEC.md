@@ -105,8 +105,17 @@ LaTeX cover letter .tex generation
 Phase 4B:
 PDF compilation
 
-Phase 5:
-Scheduling + notifications
+Phase 5A:
+One-command daily run polish
+
+Phase 5B:
+Notifications
+
+Phase 5C:
+Google Sheets/reporting
+
+Phase 6:
+Scheduling/automation
 ```
 
 ---
@@ -264,6 +273,27 @@ Generated `.tex` paths are stored in SQLite on the profile-specific ranking row 
 Phase 4B compiles existing cover letter `.tex` files into PDFs using a local LaTeX compiler such as `pdflatex`. It does not call OpenAI and does not generate new cover letter text.
 
 Compilation stores the generated PDF path on the profile-specific ranking row. CSV and Markdown exports should show both `.tex` and `.pdf` paths when available. Missing compilers and individual LaTeX failures should produce clean errors without deleting source `.tex` files.
+
+## Phase 5A One-Command Daily Run Polish
+
+Phase 5A makes `python -m jobfinder run daily` the single local command for the full workflow. The command can collect jobs, rank profile-specific matches, generate cover letter `.tex` files, compile PDFs, export CSV/Markdown, and write `run_summary.json`.
+
+Order of operations:
+
+```text
+validate configuration
+collect jobs
+dedupe/filter
+rank selected profiles
+generate cover letters
+compile PDFs
+export final CSV/Markdown
+write run_summary.json
+```
+
+The command must fail fast for missing required API keys or a missing LaTeX compiler before expensive collection begins. Ranking, cover-letter generation, and PDF compilation should be failure-tolerant per profile/job, record errors in the run summary, and continue where possible. Final exports should still run with whatever data was collected successfully.
+
+Phase 5A does not add scheduling, notifications, Google Sheets delivery, n8n automation, or automatic applications.
 
 ## 2. Safety / Compliance Boundaries
 
@@ -2686,13 +2716,50 @@ Build:
 
 ---
 
-### Phase 5 - Scheduling + Notifications
+### Phase 5A - One-Command Daily Run Polish
+
+Build:
+
+- `python -m jobfinder run daily --all-profiles --rank --cover-letters --compile-pdfs --clean-output`
+- fail-fast validation for API keys and LaTeX compiler availability
+- cover-letter and PDF stages integrated into daily orchestration
+- resilient exports after collection/ranking/cover/PDF failures
+- `run_summary.json` sections for ranking, cover letters, PDFs, and exports
+
+Goal:
+
+```bash
+python -m jobfinder run daily --profile data_analyst --rank --cover-letters --compile-pdfs --clean-output
+python -m jobfinder run daily --all-profiles --rank --cover-letters --compile-pdfs --clean-output --max-raw-per-collector 25 --cover-letter-limit-per-profile 2
+```
+
+No scheduling or notifications yet.
+
+---
+
+### Phase 5B - Notifications
+
+Add:
+
+- Telegram/email notification
+
+---
+
+### Phase 5C - Google Sheets / Reporting
 
 Add:
 
 - Google Sheets export
-- n8n daily run
-- Telegram/email notification
+- richer reporting views
+
+---
+
+### Phase 6 - Scheduling + Automation
+
+Add:
+
+- n8n daily run or another scheduler
+- scheduled execution of the Phase 5A daily command
 
 Goal:
 
