@@ -156,3 +156,34 @@ def test_ranking_prompt_warns_unknown_non_dfw_locations_need_remote_compatibilit
     assert "does not clearly say remote" in prompt
     assert "do not treat it as a strong location match" in prompt
     assert "clear remote compatibility" in prompt
+
+
+def test_ranking_prompt_includes_phase_5b_location_rules_and_classifier_context() -> None:
+    prompt = build_ranking_prompt(
+        {
+            "profile_id": "data_analyst",
+            "search_queries": {
+                "search_intent": {
+                    "location_policy": {
+                        "country": "US",
+                        "remote_ok": True,
+                        "remote_scope": "US",
+                        "hybrid_onsite_allowed_only_in": ["Dallas", "Plano"],
+                    }
+                }
+            },
+        },
+        {
+            "title": "Data Analyst Intern",
+            "location": "New York, NY",
+            "description": "On-site Fall 2026 internship.",
+        },
+    )
+
+    assert "Remote jobs are acceptable when they are U.S.-remote" in prompt
+    assert "Hybrid/on-site jobs should be strong only if they are in the DFW" in prompt
+    assert "Non-remote jobs in New York" in prompt
+    assert "Unknown location or unknown work arrangement should reduce confidence" in prompt
+    assert "LinkedIn search snippets as lower confidence" in prompt
+    assert '"location_fit"' in prompt
+    assert '"location_scope": "us_out_of_area"' in prompt

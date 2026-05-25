@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from jobfinder.location import classify_job_location_fit
 from jobfinder.models import JobNormalized
 
 
@@ -215,7 +216,10 @@ class EligibilityResult:
     excluded_keywords: list[str]
 
 
-def evaluate_job_eligibility(job: JobNormalized | dict[str, Any]) -> EligibilityResult:
+def evaluate_job_eligibility(
+    job: JobNormalized | dict[str, Any],
+    profile_location_policy: dict[str, Any] | None = None,
+) -> EligibilityResult:
     title = _job_value(job, "title")
     description = _job_value(job, "description")
     company = _job_value(job, "company")
@@ -351,6 +355,32 @@ def evaluate_job_eligibility(job: JobNormalized | dict[str, Any]) -> Eligibility
     if (citizenship_matches or has_canada_location_mismatch) and not eligibility_status.startswith("skip_"):
         eligibility_status = "maybe_citizenship_warning"
         eligibility_reason = f"{eligibility_reason} {citizenship_clearance_reason}"
+
+    if profile_location_policy is not None and not eligibility_status.startswith("skip_"):
+        location_fit = classify_job_location_fit(
+            title=title,
+            location=location,
+            description=description,
+            url=url,
+            profile_location_policy=profile_location_policy,
+        )
+        fit = str(location_fit["location_fit"])
+        scope = str(location_fit["location_scope"])
+        if fit == "mismatch":
+            eligibility_status = "maybe"
+            eligibility_reason = (
+                f"{eligibility_reason} Location mismatch: {location_fit['reason']}"
+            )
+        elif fit in {"weak", "unknown"} and scope in {
+            "us_out_of_area",
+            "non_us",
+            "unknown",
+        }:
+            if eligibility_status == "eligible":
+                eligibility_status = "maybe"
+            eligibility_reason = (
+                f"{eligibility_reason} Location confidence reduced: {location_fit['reason']}"
+            )
 
     return EligibilityResult(
         eligibility_status=eligibility_status,

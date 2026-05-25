@@ -175,6 +175,69 @@ def test_canada_job_maybe_low_remains_maybe_low() -> None:
     assert ranking["priority"] == "low"
 
 
+def test_non_remote_out_of_state_role_is_not_clean_high_priority() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 9.0,
+            "apply_recommendation": "apply",
+            "priority": "high",
+            "warnings": [],
+        },
+        job=_job(
+            location="New York, NY",
+            description="On-site Fall 2026 internship using SQL.",
+        ),
+        profile_location_policy=_location_policy(),
+    )
+
+    assert ranking["apply_recommendation"] == "maybe"
+    assert ranking["priority"] == "low"
+    assert ranking["final_fit_score"] <= 5.0
+    assert any("Location mismatch" in warning for warning in ranking["warnings"])
+
+
+def test_remote_us_role_remains_clean_high_priority() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 9.0,
+            "apply_recommendation": "apply",
+            "priority": "high",
+            "warnings": [],
+        },
+        job=_job(
+            location="Remote, United States",
+            description="Fall 2026 remote within the United States.",
+        ),
+        profile_location_policy=_location_policy(),
+    )
+
+    assert ranking["apply_recommendation"] == "apply"
+    assert ranking["priority"] == "high"
+    assert ranking["final_fit_score"] == 9.0
+
+
+def test_dfw_hybrid_role_gets_location_advantage() -> None:
+    ranking = normalize_ranking_consistency(
+        {
+            "fit_score": 8.0,
+            "apply_recommendation": "apply",
+            "priority": "high",
+            "location_advantage": False,
+            "location_reason": "",
+            "warnings": [],
+        },
+        job=_job(
+            location="Plano, TX",
+            description="Hybrid Fall 2026 internship.",
+        ),
+        profile_location_policy=_location_policy(),
+    )
+
+    assert ranking["location_advantage"] is True
+    assert "DFW local target area" in ranking["location_reason"]
+    assert ranking["final_fit_score"] == 8.0
+
+
 def test_normalization_handles_missing_or_none_warnings() -> None:
     missing_warnings = normalize_ranking_consistency(
         {
@@ -275,3 +338,14 @@ def _job(
         low_quality_warning=0,
         low_quality_reason=None,
     )
+
+
+def _location_policy() -> dict:
+    return {
+        "country": "US",
+        "remote_ok": True,
+        "remote_scope": "US",
+        "hybrid_onsite_allowed_only_in": ["Dallas", "Plano", "Frisco", "Richardson"],
+        "reject_non_remote_outside_local_area": True,
+        "reject_non_us_unless_us_remote": True,
+    }

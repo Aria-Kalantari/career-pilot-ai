@@ -109,9 +109,15 @@ Phase 5A:
 One-command daily run polish
 
 Phase 5B:
-Notifications
+Search quality and location targeting
 
 Phase 5C:
+Near misses review queue
+
+Phase 5D:
+Notifications
+
+Phase 5E:
 Google Sheets/reporting
 
 Phase 6:
@@ -262,6 +268,10 @@ Remote jobs are supported. Remote jobs can be included even before the hybrid/on
 
 Work authorization is represented in `resume_data.json`. Green Card / Permanent Resident status means no U.S. sponsorship is required. Green Card status must not be treated as U.S. citizenship, and roles requiring U.S. citizenship, active security clearance, Secret or Top Secret clearance, ITAR, export-control-only eligibility, or strict clearance eligibility should still be flagged.
 
+Phase 5B adds an explicit profile-level `location_policy` to search intent. Remote jobs are acceptable across the U.S. when they are U.S.-remote or clearly open to U.S.-based candidates. Hybrid/on-site jobs should be DFW/Texas/local only, using city and metro keyword matching rather than a stored street address. Non-U.S. jobs should be skipped or strongly penalized unless they are explicitly U.S.-remote-compatible. Green Card / Permanent Resident status must not be treated as Canadian or non-U.S. work authorization.
+
+Generated profile queries should be focused and capped at 25 unique queries per profile/source. They should prioritize remote U.S. roles, Dallas/Plano/Frisco/Richardson/Texas local roles, LinkedIn `/jobs/view/` URLs, and public ATS/company postings such as Greenhouse, Lever, and Workday. LinkedIn snippets are lower confidence than full ATS/company postings.
+
 ## Phase 4A Cover Letter Generation
 
 Phase 4A generates LaTeX `.tex` cover letter files for ranked jobs only. It uses OpenAI Structured Outputs for cover letter content, then Python wraps the structured content in a safe LaTeX template and escapes LaTeX special characters. The model must not output raw LaTeX.
@@ -294,6 +304,37 @@ write run_summary.json
 The command must fail fast for missing required API keys or a missing LaTeX compiler before expensive collection begins. Ranking, cover-letter generation, and PDF compilation should be failure-tolerant per profile/job, record errors in the run summary, and continue where possible. Final exports should still run with whatever data was collected successfully.
 
 Phase 5A does not add scheduling, notifications, Google Sheets delivery, n8n automation, or automatic applications.
+
+## Phase 5B - Search Quality and Location Targeting
+
+Phase 5B improves discovery quality before notifications or reporting. It does not add scheduling, notifications, Google Sheets, auto-apply, LinkedIn scraping, Handshake scraping, or login automation.
+
+Behavior:
+
+- Use public APIs/search only.
+- Remote jobs are acceptable across the U.S. when they are U.S.-remote or open to U.S.-based candidates.
+- Hybrid/on-site jobs should be strong only when they are in DFW/Texas/local target areas.
+- Non-U.S. jobs are not useful unless U.S.-remote-compatible.
+- Non-remote jobs outside DFW/Texas should be deprioritized or skipped.
+- Unknown-location snippets should have lower confidence.
+- LinkedIn snippets are lower confidence than full ATS/company postings.
+- `top_jobs.md` is action-oriented and deduped across profiles.
+- Old cover-letter paths are hidden unless cover letters/PDFs are requested or explicitly shown.
+- `run_summary.json` includes source and location quality counters.
+
+## Phase 5C - Near Misses Review Queue
+
+Phase 5C keeps `top_jobs.md` strict and action-oriented while adding `near_misses.md` for manually reviewable maybe jobs. This phase does not add notifications, Google Sheets, scheduling, auto-apply, LinkedIn scraping, Handshake scraping, or additional OpenAI calls.
+
+Behavior:
+
+- `top_jobs.md` remains strict and may be empty.
+- `near_misses.md` lists ranked `maybe` jobs above a configurable score threshold for manual review.
+- Near misses are not apply recommendations; they are triage candidates.
+- Explanations are generated deterministically from stored ranking fields, eligibility reasons, warnings, location fit, source, and missing requirements.
+- Duplicate jobs across profiles are shown once with best profile and also-matched profiles.
+- Clear skip, unrelated, hard degree/seniority/full-time-only, and hard location mismatch jobs are excluded by default.
+- `near_misses.md` is especially useful when `top_jobs.md` is empty, public search snippets are sparse, location is unknown, or LinkedIn only provides snippets.
 
 ## 2. Safety / Compliance Boundaries
 
@@ -2733,11 +2774,44 @@ python -m jobfinder run daily --profile data_analyst --rank --cover-letters --co
 python -m jobfinder run daily --all-profiles --rank --cover-letters --compile-pdfs --clean-output --max-raw-per-collector 25 --cover-letter-limit-per-profile 2
 ```
 
-No scheduling or notifications yet.
+Phase 5A is complete. No scheduling or notifications are included.
 
 ---
 
-### Phase 5B - Notifications
+### Phase 5B - Search Quality and Location Targeting
+
+Build:
+
+- explicit profile `location_policy`
+- focused remote U.S. and DFW/Texas query generation
+- public ATS/company search queries for Greenhouse, Lever, and Workday
+- deterministic location classification before ranking
+- ranking prompt rules for U.S.-remote, DFW/Texas local, non-U.S., and unknown-location roles
+- action-oriented `top_jobs.md` filtering
+- cross-profile Top Jobs deduplication with best profile and also-matched profiles
+- stale cover-letter path hiding unless cover letters/PDFs are requested or explicitly shown
+- run-summary location/source quality counters
+
+Do not add notifications, Google Sheets, scheduling, or auto-apply in this phase.
+
+---
+
+### Phase 5C - Near Misses Review Queue
+
+Build:
+
+- `near_misses.md` under dated and latest output folders
+- ranked maybe-job review queue with configurable limit and minimum score
+- deterministic "why not top actionable" explanations from stored fields
+- cross-profile deduplication with best profile and also-matched profiles
+- daily-run integration enabled by default when `--rank` is used
+- run-summary paths and counters for near misses
+
+No additional OpenAI calls are required. `top_jobs.md` remains strict.
+
+---
+
+### Phase 5D - Notifications
 
 Add:
 
@@ -2745,7 +2819,7 @@ Add:
 
 ---
 
-### Phase 5C - Google Sheets / Reporting
+### Phase 5E - Google Sheets / Reporting
 
 Add:
 

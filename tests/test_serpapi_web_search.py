@@ -262,6 +262,7 @@ def test_parses_organic_results_and_keeps_only_linkedin_job_view_urls() -> None:
         "total_linkedin_results_seen": 2,
         "total_linkedin_job_view_kept": 1,
         "total_linkedin_non_job_pages_rejected": 1,
+        "total_ats_or_company_url": 0,
     }
 
 
@@ -302,6 +303,26 @@ def test_respects_limit_per_query_after_filtering_linkedin_results() -> None:
 
     assert len(jobs) == 1
     assert jobs[0]["title"] == "Two"
+
+
+def test_collect_can_stop_after_max_results() -> None:
+    client = FakeClient(
+        {
+            "organic_results": [
+                {"title": "One", "link": "https://www.linkedin.com/jobs/view/1"},
+                {"title": "Two", "link": "https://www.linkedin.com/jobs/view/2"},
+            ]
+        }
+    )
+
+    jobs = SerpAPIWebSearchCollector(
+        "key",
+        ["query one", "query two"],
+        client=client,
+    ).collect(max_results=1)
+
+    assert len(jobs) == 1
+    assert len(client.requests) == 1
 
 
 def test_does_not_fetch_linkedin_pages() -> None:
@@ -347,3 +368,35 @@ def test_collector_uses_parsed_company_and_clean_title() -> None:
     assert jobs[0]["company"] == "PrizePicks"
     assert jobs[0]["title"] == "Business Intelligence Intern - Fall 2026"
     assert jobs[0]["description"] == "Fall 2026 business intelligence internship."
+
+
+def test_parses_public_ats_results_from_google_search() -> None:
+    client = FakeClient(
+        {
+            "organic_results": [
+                {
+                    "title": "Data Analyst Intern - Careers",
+                    "link": "https://boards.greenhouse.io/acme/jobs/123",
+                    "snippet": "Fall 2026 internship with SQL dashboards.",
+                },
+                {
+                    "title": "Generic Blog",
+                    "link": "https://example.com/blog",
+                    "snippet": "Not a job.",
+                },
+            ]
+        }
+    )
+
+    jobs = SerpAPIWebSearchCollector(
+        "key",
+        ['site:boards.greenhouse.io "Data Analyst Intern" "Fall 2026"'],
+        client=client,
+    ).collect()
+
+    assert len(jobs) == 1
+    assert jobs[0]["title"] == "Data Analyst Intern"
+    assert jobs[0]["company"] == "Acme"
+    assert jobs[0]["source"] == "serpapi_web_search"
+    assert jobs[0]["url"] == "https://boards.greenhouse.io/acme/jobs/123"
+    assert jobs[0]["description"] == "Fall 2026 internship with SQL dashboards."

@@ -20,7 +20,11 @@ from jobfinder.cover_letter_pipeline import (
     generate_cover_letters_for_profile,
 )
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR, get_session, init_database
-from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
+from jobfinder.exporters import (
+    export_jobs_to_csv,
+    export_near_misses_markdown,
+    export_top_jobs_markdown,
+)
 from jobfinder.exporters.markdown_exporter import DEFAULT_MARKDOWN_STATUSES
 from jobfinder.orchestrator import run_profile_collection
 from jobfinder.pipeline import (
@@ -229,6 +233,11 @@ def export_csv(
         "--include-skips",
         help="When exporting ranked profile rows, include skip recommendations.",
     ),
+    include_cover_paths: bool = typer.Option(
+        True,
+        "--include-cover-paths/--hide-cover-paths",
+        help="Show existing cover-letter TEX/PDF paths when files exist.",
+    ),
 ) -> None:
     """Export jobs from SQLite to CSV."""
     init_database()
@@ -242,6 +251,7 @@ def export_csv(
             profile_id=profile,
             ranked_only=ranked_only,
             include_skips=include_skips,
+            include_cover_paths=include_cover_paths,
         )
 
     typer.echo(f"Exported {count} jobs to {output}")
@@ -276,6 +286,21 @@ def export_top_jobs(
         "--include-skips",
         help="When exporting ranked profile rows, include skip recommendations.",
     ),
+    include_low_priority: bool = typer.Option(
+        False,
+        "--include-low-priority",
+        help="Include low-priority maybe jobs in top jobs.",
+    ),
+    include_location_mismatch: bool = typer.Option(
+        False,
+        "--include-location-mismatch",
+        help="Include ranked jobs with location mismatch warnings.",
+    ),
+    include_cover_paths: bool = typer.Option(
+        True,
+        "--include-cover-paths/--hide-cover-paths",
+        help="Show existing cover-letter TEX/PDF paths when files exist.",
+    ),
 ) -> None:
     """Export a Markdown summary of top local jobs."""
     init_database()
@@ -289,9 +314,82 @@ def export_top_jobs(
             profile_id=profile,
             ranked_only=ranked_only,
             include_skips=include_skips,
+            include_low_priority=include_low_priority,
+            include_location_mismatch=include_location_mismatch,
+            include_cover_paths=include_cover_paths,
         )
 
     typer.echo(f"Exported {count} top jobs to {output}")
+
+
+@export_app.command("near-misses")
+def export_near_misses(
+    output: Path = typer.Option(
+        Path("outputs/latest/near_misses.md"),
+        "--output",
+        "-o",
+        help="Markdown output path.",
+    ),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help="Include ranking fields for this profile.",
+    ),
+    all_profiles: bool = typer.Option(
+        False,
+        "--all-profiles",
+        help="Review ranked near misses across every profile.",
+    ),
+    ranked_only: bool = typer.Option(
+        True,
+        "--ranked-only/--no-ranked-only",
+        help="Accepted for consistency; near misses are always ranked rows.",
+    ),
+    min_score: float = typer.Option(
+        5.0,
+        "--min-score",
+        help="Minimum final fit score to include.",
+    ),
+    limit: int = typer.Option(
+        10,
+        "--limit",
+        "-n",
+        help="Maximum near misses to include.",
+    ),
+    include_location_mismatch: bool = typer.Option(
+        False,
+        "--include-location-mismatch",
+        help="Include clear location mismatch jobs in near misses.",
+    ),
+    include_low_priority: bool = typer.Option(
+        True,
+        "--include-low-priority/--no-include-low-priority",
+        help="Include low-priority maybe jobs.",
+    ),
+    show_existing_cover_paths: bool = typer.Option(
+        False,
+        "--show-existing-cover-paths",
+        help="Show existing cover-letter paths when files exist.",
+    ),
+) -> None:
+    """Export ranked near-miss jobs for manual review."""
+    if profile and all_profiles:
+        raise typer.BadParameter("Use either --profile or --all-profiles, not both.")
+    _ = ranked_only
+    init_database()
+    with get_session() as session:
+        summary = export_near_misses_markdown(
+            session=session,
+            output_path=output,
+            profile_id=None if all_profiles else profile,
+            min_score=min_score,
+            limit=limit,
+            include_location_mismatch=include_location_mismatch,
+            include_low_priority=include_low_priority,
+            include_cover_paths=show_existing_cover_paths,
+        )
+
+    typer.echo(f"Exported {summary['total_exported']} near misses to {output}")
 
 
 app.add_typer(export_app, name="export")
@@ -679,6 +777,21 @@ def run_daily(
         "--export-top-jobs/--no-export-top-jobs",
         help="Write Markdown top-jobs output files.",
     ),
+    near_misses_enabled: bool = typer.Option(
+        True,
+        "--near-misses/--no-near-misses",
+        help="Write ranked near-misses review queue when --rank is enabled.",
+    ),
+    near_misses_limit: int = typer.Option(
+        10,
+        "--near-misses-limit",
+        help="Maximum near-miss jobs to include.",
+    ),
+    near_misses_min_score: float = typer.Option(
+        5.0,
+        "--near-misses-min-score",
+        help="Minimum final fit score for near misses.",
+    ),
     rank: bool = typer.Option(
         False,
         "--rank/--no-rank",
@@ -740,6 +853,21 @@ def run_daily(
         "--compiler",
         help="LaTeX compiler command or path for PDF compilation.",
     ),
+    include_low_priority: bool = typer.Option(
+        False,
+        "--include-low-priority",
+        help="Include low-priority maybe jobs in daily top_jobs.md.",
+    ),
+    include_location_mismatch: bool = typer.Option(
+        False,
+        "--include-location-mismatch",
+        help="Include location-mismatch jobs in daily top_jobs.md.",
+    ),
+    show_existing_cover_paths: bool = typer.Option(
+        False,
+        "--show-existing-cover-paths",
+        help="Show existing cover-letter paths even when --cover-letters is not requested.",
+    ),
 ) -> None:
     """Collect, dedupe, filter, and export local daily-style outputs."""
     if profile and all_profiles:
@@ -800,6 +928,7 @@ def run_daily(
             include_serpapi_linkedin_public=include_serpapi_linkedin_public,
             export_csv=export_csv_enabled,
             export_top_jobs=export_top_jobs_enabled,
+            export_near_misses=bool(near_misses_enabled and rank),
             rank=rank,
             rank_limit_per_profile=rank_limit_per_profile,
             rank_client=rank_client,
@@ -818,6 +947,11 @@ def run_daily(
             force_cover_letters=force_cover_letters,
             force_pdfs=force_pdfs,
             compiler=compiler,
+            include_low_priority=include_low_priority,
+            include_location_mismatch=include_location_mismatch,
+            show_existing_cover_paths=show_existing_cover_paths,
+            near_misses_limit=near_misses_limit,
+            near_misses_min_score=near_misses_min_score,
         )
 
     _print_run_summary(summary)
@@ -921,12 +1055,34 @@ def _print_run_summary(summary: dict) -> None:
     typer.echo(f"Eligible: {totals['total_eligible']}")
     typer.echo(f"Maybe: {totals['total_maybe']}")
     typer.echo(f"Skipped: {totals['total_skipped']}")
+    if any(
+        totals.get(key, 0)
+        for key in (
+            "total_remote_us",
+            "total_dfw_local",
+            "total_texas",
+            "total_us_out_of_area",
+            "total_non_us",
+            "total_unknown_location",
+        )
+    ):
+        typer.echo(
+            "Location quality: "
+            f"remote US {totals.get('total_remote_us', 0)}, "
+            f"DFW {totals.get('total_dfw_local', 0)}, "
+            f"Texas {totals.get('total_texas', 0)}, "
+            f"out-of-area {totals.get('total_us_out_of_area', 0)}, "
+            f"non-US {totals.get('total_non_us', 0)}, "
+            f"unknown {totals.get('total_unknown_location', 0)}"
+        )
     typer.echo(f"Errors: {totals['total_errors']}")
     typer.echo("Outputs:")
     if "latest_jobs_csv_rows" in outputs:
         typer.echo(f"- Jobs CSV: {outputs.get('latest_jobs_csv')}")
     if "latest_top_jobs_md_rows" in outputs:
         typer.echo(f"- Top jobs Markdown: {outputs.get('latest_top_jobs_md')}")
+    if "latest_near_misses_md_rows" in outputs:
+        typer.echo(f"- Near misses Markdown: {outputs.get('latest_near_misses_md')}")
     typer.echo(f"- Run summary JSON: {outputs.get('latest_run_summary_json')}")
     ranking = summary.get("ranking") or {}
     if ranking and (ranking.get("enabled", True) or "total_ranked" in ranking):
@@ -946,6 +1102,11 @@ def _print_run_summary(summary: dict) -> None:
         typer.echo("PDFs:")
         typer.echo(f"- Compiled: {pdfs.get('total_compiled', 0)}")
         typer.echo(f"- Errors: {pdfs.get('total_errors', 0)}")
+    if (summary.get("near_misses") or {}).get("enabled"):
+        near_misses = summary["near_misses"]
+        typer.echo("Near misses:")
+        typer.echo(f"- Exported: {near_misses.get('total_exported', 0)}")
+        typer.echo(f"- Candidates considered: {near_misses.get('total_candidates_considered', 0)}")
 
 
 def _print_ranking_summary(title: str, summary: dict) -> None:

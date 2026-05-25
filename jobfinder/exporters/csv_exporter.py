@@ -53,6 +53,7 @@ CSV_COLUMNS = [
 ]
 
 PRIORITY_SORT = {"high": 3, "medium": 2, "low": 1}
+COVER_PATH_COLUMNS = {"cover_letter_tex_path", "cover_letter_pdf_path"}
 
 
 def export_jobs_to_csv(
@@ -63,6 +64,7 @@ def export_jobs_to_csv(
     profile_id: str | None = None,
     ranked_only: bool = False,
     include_skips: bool = False,
+    include_cover_paths: bool = True,
 ) -> int:
     rows = _query_job_rows(
         session,
@@ -81,6 +83,8 @@ def export_jobs_to_csv(
             writer.writerow(
                 {
                     column: _field_value(job, match, column, profile_id)
+                    if include_cover_paths or column not in COVER_PATH_COLUMNS
+                    else ""
                     for column in CSV_COLUMNS
                 }
             )

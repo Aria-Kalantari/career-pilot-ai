@@ -17,6 +17,16 @@ from jobfinder.filtering import evaluate_job_eligibility
 from jobfinder.normalize import normalize_job
 
 
+LOCATION_POLICY = {
+    "country": "US",
+    "remote_ok": True,
+    "remote_scope": "US",
+    "hybrid_onsite_allowed_only_in": ["Dallas", "Plano", "Frisco", "Richardson", "DFW"],
+    "reject_non_remote_outside_local_area": True,
+    "reject_non_us_unless_us_remote": True,
+}
+
+
 def test_data_analyst_fall_internship_is_eligible() -> None:
     result = evaluate_job_eligibility(
         {
@@ -271,6 +281,65 @@ def test_dfw_texas_job_remains_eligible() -> None:
     )
 
     assert result.eligibility_status == "eligible"
+
+
+def test_non_remote_out_of_state_role_is_deprioritized_with_location_policy() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Analyst Intern",
+            "description": "Fall 2026 on-site internship using SQL dashboards.",
+            "company": "Acme",
+            "location": "New York, NY",
+        },
+        profile_location_policy=LOCATION_POLICY,
+    )
+
+    assert result.eligibility_status == "maybe"
+    assert "Location mismatch" in result.eligibility_reason
+
+
+def test_remote_us_role_remains_eligible_with_location_policy() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Analyst Intern",
+            "description": "Fall 2026 remote within the United States using SQL dashboards.",
+            "company": "Acme",
+            "location": "Remote, United States",
+        },
+        profile_location_policy=LOCATION_POLICY,
+    )
+
+    assert result.eligibility_status == "eligible"
+
+
+def test_dfw_hybrid_role_keeps_clean_eligibility_with_location_policy() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Analyst Intern",
+            "description": "Fall 2026 hybrid internship using SQL dashboards.",
+            "company": "Acme",
+            "location": "Plano, TX",
+        },
+        profile_location_policy=LOCATION_POLICY,
+    )
+
+    assert result.eligibility_status == "eligible"
+
+
+def test_unknown_location_snippet_gets_lower_confidence_with_location_policy() -> None:
+    result = evaluate_job_eligibility(
+        {
+            "title": "Data Analyst Intern",
+            "description": "Fall 2026 internship.",
+            "company": "LinkedIn",
+            "location": None,
+            "url": "https://www.linkedin.com/jobs/view/123",
+        },
+        profile_location_policy=LOCATION_POLICY,
+    )
+
+    assert result.eligibility_status == "maybe"
+    assert "Location confidence reduced" in result.eligibility_reason
 
 
 @pytest.fixture()

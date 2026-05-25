@@ -18,8 +18,13 @@ from jobfinder.cover_letter_pipeline import (
     generate_cover_letters_for_profile,
 )
 from jobfinder.db import HANDSHAKE_EXPORTS_DIR
-from jobfinder.exporters import export_jobs_to_csv, export_top_jobs_markdown
+from jobfinder.exporters import (
+    export_jobs_to_csv,
+    export_near_misses_markdown,
+    export_top_jobs_markdown,
+)
 from jobfinder.pipeline import (
+    QUALITY_COUNT_KEYS,
     collect_handshake_csv_to_db,
     collect_serpapi_google_jobs_to_db,
     collect_serpapi_linkedin_public_to_db,
@@ -38,6 +43,7 @@ SUMMARY_COUNT_KEYS = (
     "total_eligible",
     "total_maybe",
     "total_skipped",
+    *QUALITY_COUNT_KEYS,
 )
 
 
@@ -51,6 +57,7 @@ def run_profile_collection(
     include_serpapi_linkedin_public: bool = True,
     export_csv: bool = True,
     export_top_jobs: bool = True,
+    export_near_misses: bool = True,
     output_date: date | None = None,
     rank: bool = False,
     rank_limit_per_profile: int = 20,
@@ -70,6 +77,11 @@ def run_profile_collection(
     force_cover_letters: bool = False,
     force_pdfs: bool = False,
     compiler: str = "pdflatex",
+    include_low_priority: bool = False,
+    include_location_mismatch: bool = False,
+    show_existing_cover_paths: bool = False,
+    near_misses_limit: int = 10,
+    near_misses_min_score: float = 5.0,
 ) -> dict[str, Any]:
     if profiles and all_profiles:
         raise ValueError("Use either profiles or all_profiles, not both.")
@@ -161,14 +173,21 @@ def run_profile_collection(
                 force_pdfs=force_pdfs,
             )
     finally:
+        ranked_only = bool(rank or cover_letters or compile_pdfs)
         _write_exports(
             session=session,
             output_paths=output_paths,
             summary=summary,
             export_csv_enabled=export_csv,
             export_top_jobs_enabled=export_top_jobs,
+            export_near_misses_enabled=bool(export_near_misses and rank),
             profile_id=_single_profile_id(profile_ids),
-            ranked_only=bool(rank or cover_letters or compile_pdfs),
+            ranked_only=ranked_only,
+            include_low_priority=include_low_priority,
+            include_location_mismatch=include_location_mismatch,
+            include_cover_paths=bool(cover_letters or compile_pdfs or show_existing_cover_paths),
+            near_misses_limit=near_misses_limit,
+            near_misses_min_score=near_misses_min_score,
         )
         summary["finished_at"] = _utc_now()
         write_run_summary(summary, output_paths["run_summary_json"])
@@ -413,8 +432,14 @@ def _write_exports(
     summary: dict[str, Any],
     export_csv_enabled: bool,
     export_top_jobs_enabled: bool,
+    export_near_misses_enabled: bool,
     profile_id: str | None,
     ranked_only: bool,
+    include_low_priority: bool,
+    include_location_mismatch: bool,
+    include_cover_paths: bool,
+    near_misses_limit: int,
+    near_misses_min_score: float,
 ) -> None:
     outputs = summary["outputs"]
     exports = summary["exports"]
@@ -426,12 +451,14 @@ def _write_exports(
                 output_paths["jobs_csv"],
                 profile_id=profile_id,
                 ranked_only=ranked_only,
+                include_cover_paths=include_cover_paths,
             )
             outputs["latest_jobs_csv_rows"] = export_jobs_to_csv(
                 session,
                 output_paths["latest_jobs_csv"],
                 profile_id=profile_id,
                 ranked_only=ranked_only,
+                include_cover_paths=include_cover_paths,
             )
         except Exception as error:
             exports["errors"].append(f"csv: {error}")
@@ -443,15 +470,74 @@ def _write_exports(
                 output_paths["top_jobs_md"],
                 profile_id=profile_id,
                 ranked_only=ranked_only,
+                include_low_priority=include_low_priority,
+                include_location_mismatch=include_location_mismatch,
+                include_cover_paths=include_cover_paths,
             )
             outputs["latest_top_jobs_md_rows"] = export_top_jobs_markdown(
                 session,
                 output_paths["latest_top_jobs_md"],
                 profile_id=profile_id,
                 ranked_only=ranked_only,
+                include_low_priority=include_low_priority,
+                include_location_mismatch=include_location_mismatch,
+                include_cover_paths=include_cover_paths,
             )
         except Exception as error:
             exports["errors"].append(f"top_jobs: {error}")
+
+    if export_near_misses_enabled:
+        summary["near_misses"] = {
+            "enabled": True,
+            "total_candidates_considered": 0,
+            "total_exported": 0,
+            "min_score": near_misses_min_score,
+            "limit": near_misses_limit,
+            "total_errors": 0,
+            "errors": [],
+        }
+        try:
+            near_misses_summary = export_near_misses_markdown(
+                session,
+                output_paths["near_misses_md"],
+                profile_id=profile_id,
+                limit=near_misses_limit,
+                min_score=near_misses_min_score,
+                include_location_mismatch=include_location_mismatch,
+                include_low_priority=True,
+                include_cover_paths=include_cover_paths,
+            )
+            latest_near_misses_summary = export_near_misses_markdown(
+                session,
+                output_paths["latest_near_misses_md"],
+                profile_id=profile_id,
+                limit=near_misses_limit,
+                min_score=near_misses_min_score,
+                include_location_mismatch=include_location_mismatch,
+                include_low_priority=True,
+                include_cover_paths=include_cover_paths,
+            )
+            summary["near_misses"].update(
+                {
+                    "total_candidates_considered": near_misses_summary[
+                        "total_candidates_considered"
+                    ],
+                    "total_exported": near_misses_summary["total_exported"],
+                    "path": str(output_paths["near_misses_md"]),
+                    "latest_path": str(output_paths["latest_near_misses_md"]),
+                }
+            )
+            outputs["near_misses_md_rows"] = near_misses_summary["total_exported"]
+            outputs["latest_near_misses_md_rows"] = latest_near_misses_summary[
+                "total_exported"
+            ]
+        except Exception as error:
+            message = f"near_misses: {error}"
+            exports["errors"].append(message)
+            summary["near_misses"]["total_errors"] = 1
+            summary["near_misses"]["errors"].append(str(error))
+    else:
+        summary["near_misses"] = {"enabled": False}
 
 
 def _empty_run_summary(
@@ -464,9 +550,11 @@ def _empty_run_summary(
     output_strings = {
         "jobs_csv": str(output_paths["jobs_csv"]),
         "top_jobs_md": str(output_paths["top_jobs_md"]),
+        "near_misses_md": str(output_paths["near_misses_md"]),
         "run_summary_json": str(output_paths["run_summary_json"]),
         "latest_jobs_csv": str(output_paths["latest_jobs_csv"]),
         "latest_top_jobs_md": str(output_paths["latest_top_jobs_md"]),
+        "latest_near_misses_md": str(output_paths["latest_near_misses_md"]),
         "latest_run_summary_json": str(output_paths["latest_run_summary_json"]),
     }
     return {
@@ -481,12 +569,15 @@ def _empty_run_summary(
         "ranking": {"enabled": False},
         "cover_letters": {"enabled": False},
         "pdfs": {"enabled": False},
+        "near_misses": {"enabled": False},
         "exports": {
             "jobs_csv_path": output_strings["jobs_csv"],
             "top_jobs_md_path": output_strings["top_jobs_md"],
+            "near_misses_md_path": output_strings["near_misses_md"],
             "run_summary_path": output_strings["run_summary_json"],
             "latest_jobs_csv_path": output_strings["latest_jobs_csv"],
             "latest_top_jobs_md_path": output_strings["latest_top_jobs_md"],
+            "latest_near_misses_md_path": output_strings["latest_near_misses_md"],
             "latest_run_summary_path": output_strings["latest_run_summary_json"],
             "errors": [],
         },

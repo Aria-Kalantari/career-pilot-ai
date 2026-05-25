@@ -156,3 +156,30 @@ def test_respects_limit_per_query() -> None:
 
     assert len(jobs) == 1
     assert jobs[0]["title"] == "Data Analyst Intern"
+
+
+def test_collect_can_stop_after_max_results() -> None:
+    client = FakeClient(
+        [
+            {
+                "jobs_results": [
+                    {"title": "Data Analyst Intern", "job_id": "1"},
+                    {"title": "Data Science Intern", "job_id": "2"},
+                ]
+            },
+            {
+                "jobs_results": [
+                    {"title": "Machine Learning Intern", "job_id": "3"},
+                ]
+            },
+        ]
+    )
+
+    jobs = SerpAPIGoogleJobsCollector(
+        "key",
+        ["query one", "query two"],
+        client=client,
+    ).collect(max_results=1)
+
+    assert len(jobs) == 1
+    assert len(client.requests) == 1

@@ -135,6 +135,37 @@ site:linkedin.com/jobs/view
 
 instead of the broader `site:linkedin.com/jobs`.
 
+## Phase 5B: Search Quality and Location Targeting
+
+Profile search intent now includes an explicit location policy. Remote jobs are acceptable across the U.S. when they are U.S.-remote or open to U.S.-based candidates. Hybrid and on-site jobs should be DFW/Texas/local only, using city and metro keyword matching rather than a street address. Non-U.S. jobs are not useful unless they are explicitly U.S.-remote-compatible.
+
+Generated searches are capped at 25 unique queries per profile/source and prioritize remote U.S. roles, Dallas/Plano/Frisco/Richardson/Texas local roles, LinkedIn `/jobs/view/` URLs, and public ATS/company postings such as Greenhouse, Lever, and Workday. LinkedIn snippets are treated as lower confidence than full ATS/company postings.
+
+Ranked `top_jobs.md` is action-oriented: it dedupes the same job across profiles, selects the best profile match, lists other matched profiles, and de-emphasizes low-priority maybe jobs, location mismatches, non-U.S. roles, and weak unknown-location snippets. Old cover-letter paths are hidden in daily Top Jobs unless cover letters/PDFs are requested or `--show-existing-cover-paths` is passed.
+
+## Near Misses Review Queue
+
+`top_jobs.md` is intentionally strict and may be empty after a real run. `near_misses.md` shows the best ranked `maybe` jobs that did not pass the Top Jobs filter but may still be worth manual verification.
+
+This is useful when public search results are sparse, location/work arrangement is unknown, or LinkedIn only provides snippets. A near miss does not mean "apply"; it means "review manually."
+
+```powershell
+python -m jobfinder run daily --profile data_science --rank
+```
+
+Outputs:
+
+```text
+outputs/latest/top_jobs.md
+outputs/latest/near_misses.md
+```
+
+Manual export:
+
+```powershell
+python -m jobfinder export near-misses --profile data_science --ranked-only --limit 10
+```
+
 ## Multi-Profile Searches
 
 Profiles live in:
@@ -257,6 +288,8 @@ python -m jobfinder run daily --all-profiles --rank --cover-letters --compile-pd
 
 `--cover-letters` calls OpenAI. `--compile-pdfs` only uses the local LaTeX compiler and does not call OpenAI. `--clean-output` removes stale generated cover-letter artifacts for the selected profiles. `--force-cover-letters` regenerates existing letters, and `--force-pdfs` recompiles existing PDFs.
 
+Daily Top Jobs hides existing cover-letter paths unless `--cover-letters`, `--compile-pdfs`, or `--show-existing-cover-paths` is used. Debug flags `--include-low-priority` and `--include-location-mismatch` can widen `top_jobs.md`, but the default export is meant for action, not for dumping every maybe.
+
 The command validates required API keys and the LaTeX compiler before expensive collection or ranking begins.
 
 ## OpenAI Ranking Per Profile
@@ -336,6 +369,7 @@ Outputs:
 ```text
 outputs/latest/jobs.csv
 outputs/latest/top_jobs.md
+outputs/latest/near_misses.md
 ```
 
 For ranked profile exports, skipped recommendations are hidden from top jobs by default:
@@ -348,6 +382,12 @@ To inspect skipped ranked jobs too:
 
 ```powershell
 python -m jobfinder export top-jobs --profile data_analyst --ranked-only --include-skips
+```
+
+To review the best ranked maybe jobs that did not qualify for Top Jobs:
+
+```powershell
+python -m jobfinder export near-misses --profile data_science --ranked-only --limit 10
 ```
 
 If PowerShell cannot open the CSV with `start outputs\latest\jobs.csv`, use:
@@ -433,7 +473,9 @@ Sample files in `examples/` are meant to be committed.
 6. Phase 3B: real-world ranking validation, search-intent profiles, LinkedIn quality controls, and title/company cleanup - complete
 7. Phase 4A: LaTeX cover letter `.tex` generation - complete
 8. Phase 4B: PDF compilation - complete
-9. Phase 5A: one-command daily run polish - current/active
-10. Phase 5B: notifications - planned
-11. Phase 5C: Google Sheets/reporting - planned
-12. Phase 6: scheduling/automation - planned
+9. Phase 5A: one-command daily run polish - complete
+10. Phase 5B: search quality and location targeting - complete
+11. Phase 5C: near misses review queue - current/active
+12. Phase 5D: notifications - planned
+13. Phase 5E: Google Sheets/reporting - planned
+14. Phase 6: scheduling/automation - planned

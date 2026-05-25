@@ -11,6 +11,7 @@ from jobfinder.ai.openai_client import model_supports_reasoning_effort, validate
 from jobfinder.ai.prompts import build_ranking_prompt
 from jobfinder.ai.schemas import RankingResult
 from jobfinder.db import Job
+from jobfinder.location import classify_job_location_fit
 
 
 class RankingError(RuntimeError):
@@ -54,7 +55,11 @@ def rank_job_for_profile(
         raise RankingError(f"OpenAI ranking request failed: {error}") from error
 
     try:
-        return normalize_ranking_consistency(_extract_ranking_dict(completion), job=job)
+        return normalize_ranking_consistency(
+            _extract_ranking_dict(completion),
+            job=job,
+            profile_location_policy=_profile_location_policy(profile),
+        )
     except (AttributeError, TypeError, ValueError, ValidationError) as error:
         raise RankingError(f"OpenAI ranking response could not be parsed: {error}") from error
 
@@ -74,6 +79,7 @@ def description_hash_for_job(job: Job) -> str:
 def normalize_ranking_consistency(
     ranking: dict[str, Any],
     job: object | dict[str, Any] | None = None,
+    profile_location_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     normalized = dict(ranking)
     base_score = _optional_float(normalized.get("fit_score"))
@@ -101,6 +107,52 @@ def normalize_ranking_consistency(
         if final_score is not None and final_score > 6.0:
             final_score = 6.0
             changed = True
+
+    location_fit = None
+    if job is not None and profile_location_policy is not None:
+        location_fit = classify_job_location_fit(
+            title=_job_text(job, "title"),
+            location=_job_text(job, "location"),
+            description=_job_text(job, "description"),
+            url=_job_text(job, "url"),
+            profile_location_policy=profile_location_policy,
+        )
+        normalized["location_fit"] = location_fit
+        if location_fit["location_fit"] == "strong" and location_fit["location_scope"] == "dfw_local":
+            if not normalized.get("location_advantage"):
+                normalized["location_advantage"] = True
+            if not normalized.get("location_reason"):
+                normalized["location_reason"] = location_fit["reason"]
+        elif location_fit["location_fit"] == "mismatch":
+            warning = f"Location mismatch: {location_fit['reason']}"
+            if warning not in normalized["warnings"]:
+                normalized["warnings"].append(warning)
+            if recommendation == "apply":
+                normalized["apply_recommendation"] = "maybe"
+                recommendation = "maybe"
+                changed = True
+            if priority != "low":
+                normalized["priority"] = "low"
+                priority = "low"
+                changed = True
+            if final_score is not None and final_score > 5.0:
+                final_score = 5.0
+                changed = True
+        elif location_fit["location_fit"] in {"weak", "unknown"}:
+            warning = f"Location confidence reduced: {location_fit['reason']}"
+            if warning not in normalized["warnings"]:
+                normalized["warnings"].append(warning)
+            if recommendation == "apply":
+                normalized["apply_recommendation"] = "maybe"
+                recommendation = "maybe"
+                changed = True
+            if priority == "high":
+                normalized["priority"] = "medium"
+                priority = "medium"
+                changed = True
+            if final_score is not None and final_score > 7.0:
+                final_score = 7.0
+                changed = True
 
     if recommendation == "skip":
         if final_score is not None and final_score > 3.0:
@@ -142,6 +194,17 @@ def _extract_ranking_dict(completion: Any) -> dict[str, Any]:
         return RankingResult.model_validate_json(content).model_dump()
 
     raise ValueError("No parsed structured output was present.")
+
+
+def _profile_location_policy(profile: dict[str, Any]) -> dict[str, Any] | None:
+    search_queries = profile.get("search_queries") or {}
+    if not isinstance(search_queries, dict):
+        return None
+    search_intent = search_queries.get("search_intent") or {}
+    if not isinstance(search_intent, dict):
+        return None
+    location_policy = search_intent.get("location_policy")
+    return location_policy if isinstance(location_policy, dict) else None
 
 
 def _optional_float(value: object) -> float | None:

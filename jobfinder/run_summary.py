@@ -26,6 +26,8 @@ def create_run_output_dirs(run_date: date | None = None) -> dict[str, Path]:
         "latest_jobs_csv": latest_dir / "jobs.csv",
         "top_jobs_md": dated_dir / "top_jobs.md",
         "latest_top_jobs_md": latest_dir / "top_jobs.md",
+        "near_misses_md": dated_dir / "near_misses.md",
+        "latest_near_misses_md": latest_dir / "near_misses.md",
     }
 
 

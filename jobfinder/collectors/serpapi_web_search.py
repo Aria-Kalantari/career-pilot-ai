@@ -8,6 +8,7 @@ import httpx
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_none
 
 from jobfinder.collectors.base import BaseCollector
+from jobfinder.location import is_ats_or_company_url
 from jobfinder.normalize import clean_duplicate_company_suffix
 
 
@@ -38,10 +39,13 @@ class SerpAPIWebSearchCollector(BaseCollector):
             "total_linkedin_results_seen": 0,
             "total_linkedin_job_view_kept": 0,
             "total_linkedin_non_job_pages_rejected": 0,
+            "total_ats_or_company_url": 0,
         }
 
-    def collect(self) -> list[dict]:
+    def collect(self, max_results: int | None = None) -> list[dict]:
         raw_jobs: list[dict] = []
+        if max_results is not None and max_results <= 0:
+            return raw_jobs
         owns_client = self.client is None
         client = self.client or httpx.Client(timeout=20)
 
@@ -58,6 +62,8 @@ class SerpAPIWebSearchCollector(BaseCollector):
                         if parsed is not None:
                             raw_jobs.append(parsed)
                             kept_for_query += 1
+                            if max_results is not None and len(raw_jobs) >= max_results:
+                                return raw_jobs
                 except Exception as error:
                     self.errors.append(f"{query}: {error}")
         finally:
@@ -79,15 +85,23 @@ class SerpAPIWebSearchCollector(BaseCollector):
     def _parse_result(self, result: dict[str, Any], query: str) -> dict | None:
         self.quality_stats["total_results_seen"] += 1
         url = _clean_string(result.get("link"))
-        if url is None or "linkedin.com/jobs" not in url.casefold():
+        if url is None:
             return None
-        self.quality_stats["total_linkedin_results_seen"] += 1
 
-        if not is_linkedin_job_view_url(url):
-            self.quality_stats["total_linkedin_non_job_pages_rejected"] += 1
+        if "linkedin.com/jobs" in url.casefold():
+            self.quality_stats["total_linkedin_results_seen"] += 1
+            if not is_linkedin_job_view_url(url):
+                self.quality_stats["total_linkedin_non_job_pages_rejected"] += 1
+                return None
+            self.quality_stats["total_linkedin_job_view_kept"] += 1
+            return self._parse_linkedin_result(result, query, url)
+
+        if not is_ats_or_company_url(url):
             return None
-        self.quality_stats["total_linkedin_job_view_kept"] += 1
+        self.quality_stats["total_ats_or_company_url"] += 1
+        return self._parse_public_ats_result(result, query, url)
 
+    def _parse_linkedin_result(self, result: dict[str, Any], query: str, url: str) -> dict:
         parsed_title = parse_linkedin_public_job_title(
             _clean_string(result.get("title")) or "LinkedIn Job Posting",
             url,
@@ -105,6 +119,21 @@ class SerpAPIWebSearchCollector(BaseCollector):
             "url": url,
             "description": description,
             "source": "serpapi_linkedin_public_search",
+            "source_query": query,
+            "date_posted": None,
+        }
+
+    def _parse_public_ats_result(self, result: dict[str, Any], query: str, url: str) -> dict:
+        title = _clean_public_search_title(_clean_string(result.get("title")) or "Public Job Posting")
+        description = _clean_string(result.get("snippet"))
+        company = _company_from_public_url(url)
+        return {
+            "title": clean_duplicate_company_suffix(title, company),
+            "company": company,
+            "location": None,
+            "url": url,
+            "description": description,
+            "source": "serpapi_web_search",
             "source_query": query,
             "date_posted": None,
         }
@@ -199,6 +228,15 @@ def _clean_linkedin_job_title(value: str) -> str:
     return re.sub(r"\s+", " ", text).strip() or "LinkedIn Job Posting"
 
 
+def _clean_public_search_title(value: str) -> str:
+    text = str(value).replace(" | Greenhouse", "")
+    text = text.replace(" | Lever", "")
+    text = text.replace(" | Workday", "")
+    text = re.sub(r"\s+-\s+Careers\s*$", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+\|\s+Careers\s*$", "", text, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", text).strip() or "Public Job Posting"
+
+
 def _strip_linkedin_location_suffix(value: str) -> str:
     text = _sanitize_linkedin_title(value)
     if " in " not in text:
@@ -252,3 +290,22 @@ def _company_from_linkedin_url_slug(url: str | None) -> str | None:
         return None
     company = " ".join(part.capitalize() for part in company_slug.split("-") if part)
     return normalize_company_name(company)
+
+
+def _company_from_public_url(url: str) -> str:
+    parsed = urlparse(url.strip())
+    hostname = (parsed.hostname or "").casefold()
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if hostname.endswith("boards.greenhouse.io") and path_parts:
+        return _slug_to_company(path_parts[0])
+    if hostname.endswith("jobs.lever.co") and path_parts:
+        return _slug_to_company(path_parts[0])
+    if "myworkdayjobs.com" in hostname or "workdayjobs.com" in hostname:
+        first_host_part = hostname.split(".", 1)[0]
+        return _slug_to_company(first_host_part)
+    return parsed.hostname or "Company Careers"
+
+
+def _slug_to_company(value: str) -> str:
+    text = re.sub(r"[^a-zA-Z0-9]+", " ", value).strip()
+    return normalize_company_name(" ".join(part.capitalize() for part in text.split())) or "Company Careers"

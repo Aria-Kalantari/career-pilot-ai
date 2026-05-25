@@ -86,7 +86,10 @@ def test_google_jobs_pipeline_with_profile_uses_profile_queries(
     )
     session.commit()
 
-    assert FakeGoogleJobsCollector.last_queries[0] == '"Fall 2026" "Data Analyst Intern" SQL'
+    assert (
+        FakeGoogleJobsCollector.last_queries[0]
+        == '"Data Analyst Intern" "Fall 2026" remote intern'
+    )
     assert summary["total_new_inserted"] == 1
 
     raw_job = session.scalar(select(RawJob))
@@ -116,7 +119,7 @@ def test_linkedin_pipeline_with_profile_uses_profile_queries(
 
     assert (
         FakeLinkedInCollector.last_queries[0]
-        == 'site:linkedin.com/jobs/view "AI Evaluation" "Intern"'
+        == 'site:linkedin.com/jobs/view "AI Evaluation Intern" "Fall 2026" remote'
     )
     assert summary["total_new_inserted"] == 1
     raw_job = session.scalar(select(RawJob))
@@ -191,6 +194,16 @@ def test_profile_pipeline_merges_manual_and_generated_queries(
         profile_id="data_analyst",
     )
 
-    assert FakeGoogleJobsCollector.last_queries[0] == '"Fall 2026" "Data Analyst Intern" SQL'
-    assert any('"Remote" "Data Analyst Intern"' in query for query in FakeGoogleJobsCollector.last_queries)
+    assert (
+        FakeGoogleJobsCollector.last_queries[0]
+        == '"Data Analyst Intern" "Fall 2026" remote intern'
+    )
+    assert any(
+        '"Data Analyst Intern" "Fall 2026" "United States" remote' in query
+        for query in FakeGoogleJobsCollector.last_queries
+    )
+    assert any(
+        '"Data Analyst Intern" "Fall 2026" Dallas' in query
+        for query in FakeGoogleJobsCollector.last_queries
+    )
     assert len(FakeGoogleJobsCollector.last_queries) <= 25

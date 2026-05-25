@@ -3,9 +3,19 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from jobfinder.location import classify_job_location_fit
+
 
 def build_ranking_prompt(profile: dict[str, Any], job: object | dict[str, Any]) -> str:
     job_data = _job_to_dict(job)
+    location_policy = _profile_location_policy(profile)
+    job_data["location_fit"] = classify_job_location_fit(
+        title=job_data.get("title"),
+        location=job_data.get("location"),
+        description=job_data.get("description"),
+        url=job_data.get("url"),
+        profile_location_policy=location_policy,
+    )
     profile_json = json.dumps(profile, indent=2, ensure_ascii=False, default=str)
     job_json = json.dumps(job_data, indent=2, ensure_ascii=False, default=str)
 
@@ -33,6 +43,15 @@ The candidate is U.S.-based and DFW/Texas-oriented unless the profile says other
 Green Card means U.S. work authorization and no U.S. sponsorship required; it does not imply Canadian work authorization or legal ability to work in Canada. Canada-based or other non-U.S. roles should receive a location/work-authorization warning. Do not recommend non-U.S. roles as high priority unless the posting explicitly allows U.S.-based remote work. If a posting is Canada-based and not explicitly remote/open to
 U.S.-based applicants, the recommendation should usually be "maybe" with low priority
 or "skip", depending on role strength and ambiguity.
+
+Location targeting rules:
+- Remote jobs are acceptable when they are U.S.-remote or clearly open to U.S.-based candidates.
+- Hybrid/on-site jobs should be strong only if they are in the DFW/local Texas target area.
+- Non-remote jobs in New York, Atlanta, Jacksonville, California, or other non-local U.S. locations should not be high priority unless remote/relocation compatibility is explicit.
+- Non-U.S. roles should be warning/skip unless they clearly allow U.S.-based remote work.
+- Unknown location or unknown work arrangement should reduce confidence.
+- Do not recommend outside-DFW on-site/hybrid roles as apply/high unless remote or relocation compatibility is explicit.
+- Treat LinkedIn search snippets as lower confidence than full public ATS or company postings.
 
 Remote jobs are acceptable and should not be penalized. Remote jobs are acceptable even if they start before August 20, 2026.
 Do not penalize remote jobs solely because they
@@ -108,3 +127,14 @@ def _job_to_dict(job: object | dict[str, Any]) -> dict[str, Any]:
         "low_quality_reason",
     ]
     return {field: getattr(job, field, None) for field in fields}
+
+
+def _profile_location_policy(profile: dict[str, Any]) -> dict[str, Any]:
+    search_queries = profile.get("search_queries") or {}
+    if not isinstance(search_queries, dict):
+        return {}
+    search_intent = search_queries.get("search_intent") or {}
+    if not isinstance(search_intent, dict):
+        return {}
+    location_policy = search_intent.get("location_policy")
+    return location_policy if isinstance(location_policy, dict) else {}

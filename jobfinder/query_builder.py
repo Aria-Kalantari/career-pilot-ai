@@ -5,6 +5,13 @@ from typing import Any
 
 MAX_QUERIES_PER_SOURCE = 25
 LINKEDIN_JOBS_VIEW_PREFIX = "site:linkedin.com/jobs/view"
+ATS_SEARCH_SITES = [
+    "site:boards.greenhouse.io",
+    "site:jobs.lever.co",
+    "site:myworkdayjobs.com",
+    "site:workdayjobs.com",
+]
+DFW_LOCAL_SEARCH_TERMS = ["Dallas", "Plano", "Frisco", "Richardson", "Texas"]
 
 
 def build_queries_from_search_intent(search_intent: dict[str, Any]) -> dict[str, list[str]]:
@@ -13,72 +20,40 @@ def build_queries_from_search_intent(search_intent: dict[str, Any]) -> dict[str,
 
     roles = _roles(search_intent)
     primary_roles = roles[:5]
-    secondary_roles = roles[5:10]
     locations = _strings(search_intent.get("locations"))
-    keywords = _strings(search_intent.get("required_or_preferred_keywords"))
-    employment_types = [value.casefold() for value in _strings(search_intent.get("employment_types"))]
     work_arrangements = [value.casefold() for value in _strings(search_intent.get("work_arrangements"))]
-
-    availability = search_intent.get("availability") or {}
-    if not isinstance(availability, dict):
-        availability = {}
-    start_date = str(availability.get("hybrid_onsite_start_date_from") or "")
-    start_terms = _strings(availability.get("acceptable_start_terms"))
-    remote_before_start_ok = bool(availability.get("remote_before_start_date_ok"))
 
     google_queries: list[str] = []
     remote_enabled = "remote" in work_arrangements or "Remote" in locations
-    part_time_enabled = "part-time" in employment_types
-    internship_enabled = "internship" in employment_types
-    coop_enabled = "co-op" in employment_types
 
     for role in primary_roles:
         if remote_enabled:
-            google_queries.append(f'"Remote" {_quote(role)}')
-            google_queries.append(f'"Remote" {_quote(role)} "Fall 2026"')
-            if remote_before_start_ok:
-                for term in _preferred_terms(start_terms, ["immediate", "remote immediate"]):
-                    google_queries.append(f'"Remote" {_quote(role)} {_quote(term)}')
+            google_queries.append(f'{_quote(role)} "Fall 2026" remote intern')
+            google_queries.append(f'{_quote(role)} "Fall 2026" "United States" remote')
 
+    for role in primary_roles[:3]:
         for location in _preferred_locations(locations):
             google_queries.append(f'{_quote(role)} "Fall 2026" {location}')
-            google_queries.append(f'{_quote(role)} "August 2026" {location}')
 
-        if start_date:
-            google_queries.append(f'{_quote(role)} "August 2026"')
-            google_queries.append(f'{_quote(role)} "late August 2026"')
-
-    for role in secondary_roles[:4]:
+    web_queries: list[str] = []
+    for role in primary_roles:
         if remote_enabled:
-            google_queries.append(f'{_quote(role)} Remote')
-        for location in _preferred_locations(locations)[:2]:
-            google_queries.append(f'{_quote(role)} {location}')
-
-    if part_time_enabled:
-        for role in [role for role in roles if "part-time" in role.casefold()][:3]:
-            google_queries.append(f'{_quote(role)} Remote')
-            google_queries.append(f'{_quote(role)} Dallas')
-
-    if internship_enabled or coop_enabled:
-        for role in primary_roles[:3]:
-            google_queries.append(f'{_quote(role)} internship "Fall 2026"')
-            google_queries.append(f'{_quote(role)} co-op "Fall 2026"')
+            web_queries.append(f'{LINKEDIN_JOBS_VIEW_PREFIX} {_quote(role)} "Fall 2026" remote')
 
     for role in primary_roles[:4]:
-        for keyword in keywords[:2]:
-            google_queries.append(f'{_quote(role)} {keyword}')
+        web_queries.append(f'{LINKEDIN_JOBS_VIEW_PREFIX} {_quote(role)} "Fall 2026" Dallas')
+        web_queries.append(f'{LINKEDIN_JOBS_VIEW_PREFIX} {_quote(role)} "Fall 2026" Texas')
+
+    for role in primary_roles[:4]:
+        for site in ATS_SEARCH_SITES:
+            web_queries.append(f'{site} {_quote(role)} "Fall 2026"')
 
     google_queries = _dedupe_preserving_order(google_queries)[:MAX_QUERIES_PER_SOURCE]
-    linkedin_queries = [
-        query
-        if query.startswith(f"{LINKEDIN_JOBS_VIEW_PREFIX} ")
-        else f"{LINKEDIN_JOBS_VIEW_PREFIX} {query}"
-        for query in google_queries
-    ][:MAX_QUERIES_PER_SOURCE]
+    web_queries = _dedupe_preserving_order(web_queries)[:MAX_QUERIES_PER_SOURCE]
 
     return {
         "google_jobs": google_queries,
-        "linkedin_public": _dedupe_preserving_order(linkedin_queries),
+        "linkedin_public": web_queries,
     }
 
 
@@ -113,14 +88,9 @@ def _preferred_locations(locations: list[str]) -> list[str]:
     preferred = [
         location
         for location in locations
-        if location in {"Dallas", "Richardson", "Plano", "Frisco", "DFW", "Texas"}
+        if location in DFW_LOCAL_SEARCH_TERMS
     ]
-    return preferred or locations[:4]
-
-
-def _preferred_terms(start_terms: list[str], wanted_terms: list[str]) -> list[str]:
-    wanted = {term.casefold() for term in wanted_terms}
-    return [term for term in start_terms if term.casefold() in wanted] or wanted_terms[:1]
+    return preferred or DFW_LOCAL_SEARCH_TERMS
 
 
 def _quote(value: str) -> str:

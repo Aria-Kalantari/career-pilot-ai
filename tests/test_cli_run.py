@@ -170,7 +170,138 @@ def test_run_daily_with_rank_passes_ranking_options(
     assert captured["rank_client"] is fake_client
     assert captured["rank_model"] == "m"
     assert captured["rank_reasoning_effort"] == "medium"
+    assert captured["show_existing_cover_paths"] is False
+    assert captured["export_near_misses"] is True
+    assert captured["near_misses_limit"] == 10
+    assert captured["near_misses_min_score"] == 5.0
     assert "Ranking:" in result.output
+
+
+def test_run_daily_accepts_near_misses_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_run_profile_collection(**kwargs) -> dict[str, Any]:
+        captured.update(kwargs)
+        return _run_summary(profiles=["data_science"], ranked=True, near_misses=True)
+
+    fake_client = object()
+    monkeypatch.setattr(
+        "jobfinder.cli._load_openai_client_and_model",
+        lambda: (fake_client, "m", "medium"),
+    )
+    monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
+    monkeypatch.setattr("jobfinder.cli.get_session", _fake_session)
+    monkeypatch.setattr("jobfinder.cli.run_profile_collection", fake_run_profile_collection)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--profile",
+            "data_science",
+            "--rank",
+            "--near-misses-limit",
+            "4",
+            "--near-misses-min-score",
+            "5.5",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["export_near_misses"] is True
+    assert captured["near_misses_limit"] == 4
+    assert captured["near_misses_min_score"] == 5.5
+    assert "Near misses:" in result.output
+
+
+def test_run_daily_can_disable_near_misses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_run_profile_collection(**kwargs) -> dict[str, Any]:
+        captured.update(kwargs)
+        return _run_summary(profiles=["data_science"], ranked=True, near_misses=False)
+
+    monkeypatch.setattr(
+        "jobfinder.cli._load_openai_client_and_model",
+        lambda: (object(), "m", "medium"),
+    )
+    monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
+    monkeypatch.setattr("jobfinder.cli.get_session", _fake_session)
+    monkeypatch.setattr("jobfinder.cli.run_profile_collection", fake_run_profile_collection)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            "daily",
+            "--profile",
+            "data_science",
+            "--rank",
+            "--no-near-misses",
+            "--no-serpapi-google-jobs",
+            "--no-serpapi-linkedin-public",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["export_near_misses"] is False
+
+
+def test_export_near_misses_command_passes_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_export_near_misses_markdown(**kwargs) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "total_candidates_considered": 3,
+            "total_exported": 2,
+            "min_score": kwargs["min_score"],
+            "limit": kwargs["limit"],
+            "path": str(kwargs["output_path"]),
+        }
+
+    monkeypatch.setattr("jobfinder.cli.init_database", lambda: None)
+    monkeypatch.setattr("jobfinder.cli.get_session", _fake_session)
+    monkeypatch.setattr(
+        "jobfinder.cli.export_near_misses_markdown",
+        fake_export_near_misses_markdown,
+    )
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "export",
+            "near-misses",
+            "--profile",
+            "data_science",
+            "--ranked-only",
+            "--limit",
+            "8",
+            "--min-score",
+            "5.5",
+            "--include-location-mismatch",
+            "--no-include-low-priority",
+            "--show-existing-cover-paths",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["profile_id"] == "data_science"
+    assert captured["limit"] == 8
+    assert captured["min_score"] == 5.5
+    assert captured["include_location_mismatch"] is True
+    assert captured["include_low_priority"] is False
+    assert captured["include_cover_paths"] is True
+    assert "Exported 2 near misses" in result.output
 
 
 def test_run_daily_accepts_cover_letter_and_pdf_options(
@@ -217,6 +348,9 @@ def test_run_daily_accepts_cover_letter_and_pdf_options(
             "--cover-letter-min-score",
             "7.5",
             "--include-low-priority-cover-letters",
+            "--include-low-priority",
+            "--include-location-mismatch",
+            "--show-existing-cover-paths",
             "--no-serpapi-google-jobs",
             "--no-serpapi-linkedin-public",
         ],
@@ -234,6 +368,9 @@ def test_run_daily_accepts_cover_letter_and_pdf_options(
     assert captured["cover_letter_limit_per_profile"] == 2
     assert captured["cover_letter_min_score"] == 7.5
     assert captured["include_low_priority_cover_letters"] is True
+    assert captured["include_low_priority"] is True
+    assert captured["include_location_mismatch"] is True
+    assert captured["show_existing_cover_paths"] is True
     assert captured["clean_output"] is True
     assert captured["force_cover_letters"] is True
     assert captured["force_pdfs"] is True
@@ -379,6 +516,7 @@ def _run_summary(
     ranked: bool = False,
     cover_letters: bool = False,
     pdfs: bool = False,
+    near_misses: bool = False,
 ) -> dict[str, Any]:
     return {
         "run_date": "2026-05-02",
@@ -421,14 +559,24 @@ def _run_summary(
         }
         if pdfs
         else {"enabled": False},
+        "near_misses": {
+            "enabled": True,
+            "total_exported": 2,
+            "total_candidates_considered": 3,
+        }
+        if near_misses
+        else {"enabled": False},
         "exports": {
             "jobs_csv_path": "outputs/2026-05-02/jobs.csv",
             "top_jobs_md_path": "outputs/2026-05-02/top_jobs.md",
+            "near_misses_md_path": "outputs/2026-05-02/near_misses.md",
             "run_summary_path": "outputs/2026-05-02/run_summary.json",
         },
         "outputs": {
             "latest_jobs_csv": "outputs/latest/jobs.csv",
             "latest_top_jobs_md": "outputs/latest/top_jobs.md",
+            "latest_near_misses_md": "outputs/latest/near_misses.md",
+            "latest_near_misses_md_rows": 2 if near_misses else 0,
             "latest_run_summary_json": "outputs/latest/run_summary.json",
         },
     }

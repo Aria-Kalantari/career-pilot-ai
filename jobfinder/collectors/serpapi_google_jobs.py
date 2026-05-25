@@ -29,8 +29,10 @@ class SerpAPIGoogleJobsCollector(BaseCollector):
         self.client = client
         self.errors: list[str] = []
 
-    def collect(self) -> list[dict]:
+    def collect(self, max_results: int | None = None) -> list[dict]:
         raw_jobs: list[dict] = []
+        if max_results is not None and max_results <= 0:
+            return raw_jobs
         owns_client = self.client is None
         client = self.client or httpx.Client(timeout=20)
 
@@ -43,6 +45,8 @@ class SerpAPIGoogleJobsCollector(BaseCollector):
                         parsed = self._parse_result(result, query)
                         if parsed is not None:
                             raw_jobs.append(parsed)
+                            if max_results is not None and len(raw_jobs) >= max_results:
+                                return raw_jobs
                 except Exception as error:
                     self.errors.append(f"{query}: {error}")
         finally:
