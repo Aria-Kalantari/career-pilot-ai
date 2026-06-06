@@ -1,4 +1,8 @@
-# Fall Internship Finder
+# Career Pilot AI
+
+A Python command-line pipeline that discovers, normalizes, deduplicates, filters, and LLM-ranks job/internship postings, then generates CSV/Markdown reports and LaTeX/PDF cover letters.
+
+**Stack:** Python, SQLite, SQLAlchemy, SerpAPI, OpenAI structured-output ranking, pytest, LaTeX.
 
 ## Purpose
 
